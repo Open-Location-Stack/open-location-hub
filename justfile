@@ -103,6 +103,10 @@ local-hub-token:
 local-hub-logs service="hub":
 	docker compose -f local-hub/demo-compose.yml --env-file local-hub/demo.env logs -f --tail=200 {{service}}
 
+# Run or inspect the isolated local FORMATION integration stack.
+formation-local action="ps" *args:
+	./local-hub/formation-stack.sh {{action}} {{args}}
+
 fmt:
 	gofmt -w cmd internal tests
 

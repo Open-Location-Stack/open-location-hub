@@ -69,3 +69,47 @@ containers and volumes for reuse.
   containing `access_token`.
 - For load and recovery checks, use the
   [airport functional profile](../connectors/replay/benchmarks/opensky-germany-2026-04-08/README.md#functional-profile).
+
+## Local FORMATION integration
+
+Use Docker Compose 2.24.4 or newer for the override syntax. Run
+`just bootstrap` once for the pinned migration tool. On a workstation with
+the local FormationMap k3d cluster on Colima, start the dedicated Hub stack
+and connect it to the cluster.
+
+```bash
+export DOCKER_CONTEXT=colima
+just formation-local up-k3d
+just formation-local ps
+```
+
+Use `just formation-local up` for a standalone Compose run. The gateway is
+available on the host at `http://127.0.0.1:18081` and listens for WebSocket
+subscriptions at `ws://127.0.0.1:18081/v2/ws/socket`. The k3d profile adds
+`http://spatial-hub.formationmap.svc.cluster.local:8080` and Kafka bootstrap
+`spatial-kafka.formationmap.svc.cluster.local:9094` for cluster workloads.
+The k3d command updates both service endpoints when Compose recreates the
+containers. Use these endpoints with local development credentials.
+
+This profile runs one private Kafka broker with a 512 MiB temporary filesystem
+and six-hour retention on event topics. Hub PostgreSQL uses a separate local
+volume. `just formation-local stop` discards Kafka data, offsets and checkpoints.
+Run the same startup command again to provision the broker and reconnect the
+local services. Current FORMATION API and Agent deployments need integration
+configuration and code to use those endpoints.
+
+Run the Alder Pump Works Hub fixture with `uv` and `jq` installed.
+
+```bash
+HUB_TOKEN="$(just formation-local token | jq -er .access_token)" \
+  uv run --locked --project connectors/uwb_sim \
+  python connectors/uwb_sim/formation_factory_smoke.py
+```
+
+The fixture upserts two factories, three Hub floor frames, four UWB movers
+and two GPS trucks. It requests a Kafka commit acknowledgement on every
+location batch, observes WGS84 motion, checks exact fence entries and exits
+through a lift floor change, and moves a fence before replaying the tugs.
+The test edits Hub fixtures through its REST API. The in-app Simulator,
+floor-plan editing, Agent sync, FORMATION projection and Insights are the
+remaining [Alder Pump Works acceptance checks](https://github.com/formation-res/tasks-and-issues/blob/main/tasks/open-location-hub-formation-integration/build-two-factory-tracking-demo.md).

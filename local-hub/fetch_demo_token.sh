@@ -7,7 +7,7 @@ USERNAME="${2:-admin@example.com}"
 PASSWORD="${3:-testpass123}"
 
 DEX_PORT="$(awk -F= '/^DEMO_DEX_PORT=/{print $2}' "$ENV_FILE" | tail -n1)"
-DEX_PORT="${DEX_PORT:-5556}"
+DEX_PORT="${DEX_PORT:-${DEMO_DEX_PORT:-5556}}"
 
 curl -sS -X POST "http://localhost:${DEX_PORT}/dex/token" \
   -u open-location-cli:cli-secret \

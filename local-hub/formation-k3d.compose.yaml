@@ -1,0 +1,22 @@
+# Give local k3d workloads access to the Hub and the same private broker.
+services:
+  app:
+    networks:
+      default:
+      formation-k3d:
+  kafka:
+    networks:
+      default:
+      formation-k3d:
+        aliases:
+          - spatial-kafka.formationmap.svc.cluster.local
+    environment:
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,FORMATION://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,FORMATION://spatial-kafka.formationmap.svc.cluster.local:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,FORMATION:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+networks:
+  formation-k3d:
+    name: k3d-formationmap
+    external: true

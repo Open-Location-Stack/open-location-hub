@@ -88,10 +88,7 @@ The demo monitoring images are declared in
 [`deploy/observability/compose.yaml`](../deploy/observability/compose.yaml).
 Review the dashboard and datasource schema together with Perses upgrades.
 
-The September 2026 scan reports no reachable vulnerable symbols. It also reports
-[GO-2026-6443](https://pkg.go.dev/vuln/GO-2026-6443) in the imported gRPC 1.84.0
-package; the reported fix is a development version. Keep the latest stable gRPC
-release until a stable fix is available, and rerun `govulncheck` when updating it.
+Run `just lint` to check reachable dependency vulnerabilities with `govulncheck`.
 
 ## Integration tests
 Run integration tests with Docker/Testcontainers:
@@ -104,7 +101,9 @@ The integration suite uses containerized PostgreSQL, Mosquitto and Dex to
 verify migrations, auth, projection, REST ingest and public protocol behavior.
 The tests skip if Docker is unavailable.
 
-For a Kafka end-to-end check, run the
+Run the [Alder Pump Works smoke test](../local-hub/README.md#local-formation-integration)
+to check durable UWB and GPS ingest, default WGS84 motion delivery,
+floor-specific fence transitions and a live fence edit. For load and recovery, run the
 [airport functional profile](../connectors/replay/benchmarks/opensky-germany-2026-04-08/README.md#functional-profile)
 on fresh topics. Verify that the Ingress Location Processor catches up.
 Count committed observations, asset inputs and estimates, then compare fence
