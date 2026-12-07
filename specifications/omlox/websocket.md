@@ -389,6 +389,7 @@ Current repository behavior notes:
 - outbound delivery uses bounded per-connection queues with reserved capacity for discrete events and protocol responses. Newer pending location or motion output can replace older pending output. Discrete messages can be dropped when their queue is full.
 - duplicate subscriptions are allowed, with IDs allocated uniquely across connections during hub runtime
 - location/motion subscriptions default to a single EPSG:4326 variant; `crs=local` without a zone returns the original observation, and a target zone or named CRS projects position and geometry
+- the Kafka gateway can project a committed local observation or motion estimate to WGS84 when its source zone has a valid transform
 - location and point-only motion subscriptions reuse prepared payloads for observations already in the requested EPSG:4326 coordinates
 - collision projections transform every participant and the intersection boundary
 - collision subscriptions that use WGS84 reuse the prepared collision payload

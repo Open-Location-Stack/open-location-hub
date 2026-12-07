@@ -24,7 +24,7 @@ func TestSubscriptionsSelectOneVariantAndProject(t *testing.T) {
 		crs string
 		x   float64
 	}{{"", 13}, {"local", 4}, {"EPSG:32633", 362705.6}} {
-		raw, ok := payloadBatchForSubscription(subscription{topic: topicLocationUpdates, filter: locationFilter{CRS: tc.crs}}, events, newProjectionCache(&hub.Service{}))
+		raw, ok := payloadBatchForSubscription(subscription{topic: topicLocationUpdates, filter: locationFilter{CRS: tc.crs}}, events, newProjectionCache(&hub.Service{}, false))
 		if !ok {
 			t.Fatalf("missing %s", tc.crs)
 		}
@@ -42,7 +42,7 @@ func TestSubscriptionsSelectOneVariantAndProject(t *testing.T) {
 		}
 	}
 	other := 3.0
-	if _, ok := payloadBatchForSubscription(subscription{topic: topicLocationUpdates, filter: locationFilter{Floor: &other}}, events, newProjectionCache(&hub.Service{})); ok {
+	if _, ok := payloadBatchForSubscription(subscription{topic: topicLocationUpdates, filter: locationFilter{Floor: &other}}, events, newProjectionCache(&hub.Service{}, false)); ok {
 		t.Fatal("floor filter ignored")
 	}
 }
@@ -79,7 +79,7 @@ func (p *countingProjector) ProjectCollision(_ context.Context, event gen.Collis
 
 func TestProjectionFiltersBeforeWorkAndSharesResultsAcrossSubscriptions(t *testing.T) {
 	projector := &countingProjector{}
-	cache := newProjectionCache(projector)
+	cache := newProjectionCache(projector, false)
 	location := testLocation(t)
 	location.ProviderId = "wanted"
 	other := location
@@ -118,7 +118,7 @@ func TestNativeMotionFiltersUseOriginalObservation(t *testing.T) {
 	projected := original
 	projected.Location.ProviderId = "projected"
 	events := []hub.Event{{Kind: hub.EventTrackableMotion, Native: true, Payload: hub.TrackableMotionEnvelope{Motion: projected, Original: &original}}}
-	if _, ok := payloadBatchForSubscription(subscription{topic: topicTrackableMotions, filter: motionFilter{CRS: "local", ProviderID: "original"}}, events, newProjectionCache(projector)); !ok {
+	if _, ok := payloadBatchForSubscription(subscription{topic: topicTrackableMotions, filter: motionFilter{CRS: "local", ProviderID: "original"}}, events, newProjectionCache(projector, false)); !ok {
 		t.Fatal("native motion filter did not use the original observation")
 	}
 }
@@ -133,7 +133,7 @@ func TestWGS84SubscriptionsReusePreparedPayloads(t *testing.T) {
 		{Kind: hub.EventTrackableMotion, Scope: hub.ScopeEPSG4326, Payload: hub.TrackableMotionEnvelope{Motion: gen.TrackableMotion{Location: location}}},
 		{Kind: hub.EventCollisionEvent, Scope: hub.ScopeEPSG4326, Payload: hub.CollisionEnvelope{}},
 	}
-	cache := newProjectionCache(projector)
+	cache := newProjectionCache(projector, false)
 	for _, sub := range []subscription{
 		{topic: topicLocationUpdates, filter: locationFilter{}},
 		{topic: topicLocationGeoJSON, filter: locationFilter{}},
@@ -147,5 +147,27 @@ func TestWGS84SubscriptionsReusePreparedPayloads(t *testing.T) {
 	}
 	if projector.locationCalls != 0 || projector.motionCalls != 0 || projector.collisionCalls != 0 {
 		t.Fatal("reprojected observations already in the requested CRS")
+	}
+}
+
+func TestStreamingSubscriptionsProjectNativePositions(t *testing.T) {
+	projector := &countingProjector{}
+	cache := newProjectionCache(projector, true)
+	local := "local"
+	location := testLocation(t)
+	location.Crs = &local
+	events := []hub.Event{
+		{Kind: hub.EventLocation, Scope: hub.ScopeLocal, Native: true, Payload: hub.LocationEnvelope{Location: location}},
+		{Kind: hub.EventTrackableMotion, Scope: hub.ScopeLocal, Native: true, Payload: hub.TrackableMotionEnvelope{Motion: gen.TrackableMotion{Location: location}}},
+	}
+
+	if _, ok := payloadBatchForSubscription(subscription{topic: topicLocationUpdates, filter: locationFilter{}}, events, cache); !ok {
+		t.Fatal("missing WGS84 location for a local Kafka observation")
+	}
+	if _, ok := payloadBatchForSubscription(subscription{topic: topicTrackableMotions, filter: motionFilter{}}, events, cache); !ok {
+		t.Fatal("missing WGS84 motion for a local Kafka estimate")
+	}
+	if projector.locationCalls != 1 || projector.motionCalls != 1 {
+		t.Fatal("each native event should be projected once")
 	}
 }

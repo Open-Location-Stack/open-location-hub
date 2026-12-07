@@ -103,6 +103,11 @@ This is useful when you want to:
 - capture NDJSON logs during local testing
 - confirm that your metadata bootstrap and location mapping behave as expected
 
+Location and motion subscriptions default to WGS84. For the original
+coordinates, subscribe with `params.crs` set to `local` and omit
+`params.zone_id`. To receive a WGS84 position from a local observation, the
+source zone must have a valid ground control point transform.
+
 ## Metadata Bootstrap
 
 Most connectors need more than a socket sender. The bundled examples also use

@@ -270,7 +270,7 @@ func (h *Hub) broadcastBatch(events []hub.Event) {
 	h.mu.RUnlock()
 	var projections *projectionCache
 	if h.service != nil {
-		projections = newProjectionCache(h.service)
+		projections = newProjectionCache(h.service, h.service.UsesDurableIngress())
 	}
 	for _, conn := range conns {
 		conn.deliverBatch(events, projections)

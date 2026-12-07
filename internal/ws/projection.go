@@ -28,11 +28,12 @@ type projectionResult struct {
 // Event indexes are only meaningful within that batch; nothing survives it.
 type projectionCache struct {
 	projector subscriptionProjector
+	streaming bool
 	results   map[projectionKey]projectionResult
 }
 
-func newProjectionCache(projector subscriptionProjector) *projectionCache {
-	return &projectionCache{projector: projector, results: make(map[projectionKey]projectionResult)}
+func newProjectionCache(projector subscriptionProjector, streaming bool) *projectionCache {
+	return &projectionCache{projector: projector, streaming: streaming, results: make(map[projectionKey]projectionResult)}
 }
 
 func projectionParams(filter any) (string, string) {
@@ -70,7 +71,7 @@ func projectSubscription(sub subscription, events []hub.Event, cache *projection
 	}
 	out := make([]hub.Event, 0, len(events))
 	for i, event := range events {
-		if !matchesProjectionInput(sub, event, native) {
+		if !matchesProjectionInput(sub, event, native, cache.streaming) {
 			continue
 		}
 		key := projectionKey{index: i, crs: crs, zone: zone}
@@ -86,16 +87,19 @@ func projectSubscription(sub subscription, events []hub.Event, cache *projection
 	return sub, out
 }
 
-func matchesProjectionInput(sub subscription, event hub.Event, native bool) bool {
+func matchesProjectionInput(sub subscription, event hub.Event, native, streaming bool) bool {
+	// Kafka delivery publishes one native position. The direct runtime
+	// supplies a separate world variant for projected subscriptions.
+	positionVariant := event.Scope == hub.ScopeEPSG4326 || streaming && event.Native
 	switch sub.topic {
 	case topicLocationUpdates, topicLocationGeoJSON:
-		if event.Kind != hub.EventLocation || native && !event.Native || !native && event.Scope != hub.ScopeEPSG4326 {
+		if event.Kind != hub.EventLocation || native && !event.Native || !native && !positionVariant {
 			return false
 		}
 		envelope, ok := event.Payload.(hub.LocationEnvelope)
 		return ok && matchLocation(sub.filter.(locationFilter), envelope.Location)
 	case topicTrackableMotions:
-		if event.Kind != hub.EventTrackableMotion || native && !event.Native || !native && event.Scope != hub.ScopeEPSG4326 {
+		if event.Kind != hub.EventTrackableMotion || native && !event.Native || !native && !positionVariant {
 			return false
 		}
 		envelope, ok := event.Payload.(hub.TrackableMotionEnvelope)
