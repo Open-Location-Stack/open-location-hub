@@ -8,6 +8,8 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
+// A marker-only batch may have no output. End still commits the consumed
+// offsets, and any supplied checkpoints advance with them.
 func commitStreamBatch(ctx context.Context, session *kgo.GroupTransactSession, records []*kgo.Record) (bool, error) {
 	if err := session.Begin(); err != nil {
 		return false, fmt.Errorf("begin transaction: %w", err)

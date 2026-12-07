@@ -82,6 +82,7 @@ func OpenLocationKalmanFilterProcessor(ctx context.Context, cfg config.KafkaShad
 		kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()),
 		kgo.ConsumeResetOffset(kgo.NoResetOffset()),
 		kgo.FetchIsolationLevel(kgo.ReadCommitted()),
+		kgo.KeepControlRecords(),
 		kgo.TransactionalID(group+"."+instance),
 		kgo.TransactionTimeout(20*time.Second),
 		kgo.BlockRebalanceOnPoll(),
@@ -230,6 +231,14 @@ func (w *LocationKalmanFilterProcessor) prepare(ctx context.Context, fetches kgo
 		if updates.frontier != nil && record.Offset < updates.frontier.NextOffset {
 			return nil, nil, nil, fmt.Errorf("partition %d offset %d precedes estimator frontier %d", record.Partition, record.Offset, updates.frontier.NextOffset)
 		}
+		updates.frontier = &streampb.EstimatorFrontier{
+			InputTopicId: w.store.inputID[:], NextOffset: record.Offset + 1,
+			ConfigurationAware:    w.configuration != nil,
+			ConfigurationRevision: updates.frontier.GetConfigurationRevision(),
+		}
+		if record.Attrs.IsControl() {
+			continue
+		}
 		start := time.Now()
 		telemetry.RecordQueueWait(ctx, "asset_estimator", max(0, start.Sub(record.Timestamp)))
 		outputs, outcome, err := w.estimateRecord(ctx, record, previous, updates, configuration)
@@ -239,10 +248,6 @@ func (w *LocationKalmanFilterProcessor) prepare(ctx context.Context, fetches kgo
 		}
 		results = append(results, outputs...)
 		outcomes = append(outcomes, outcome)
-		updates.frontier = &streampb.EstimatorFrontier{
-			InputTopicId: w.store.inputID[:], NextOffset: record.Offset + 1,
-			ConfigurationAware: w.configuration != nil,
-		}
 		if configuration != nil {
 			updates.frontier.ConfigurationRevision = configuration.revision
 		}

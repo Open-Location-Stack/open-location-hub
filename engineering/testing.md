@@ -142,6 +142,14 @@ state machines. For protocol changes, verify the sibling CLI's HTTP methods,
 query parameters and 204 handling. Record live vendor interoperability
 separately from local replays and adapter tests.
 
+`TestKafkaProcessorsCommitTrailingTransactionMarkers` starts a single-node
+Kafka broker in Testcontainers. It checks control-only commits, truncates a
+caught-up partition through its trailing marker, and verifies that the router
+and estimator resume with the existing estimate sequence. It also checks that
+truncating unseen domain data stops the router. To reuse an already available
+Kafka image in an isolated Docker context, set `HUB_TEST_KAFKA_IMAGE`. By default
+the test uses the same Kafka version as the local Compose profile.
+
 For Kafka processor changes, use the functional profile to check recovery
 of active memberships, contacts and deadlines. Include floor and height
 separation, a large jump outside candidate range and sample expiry. Verify

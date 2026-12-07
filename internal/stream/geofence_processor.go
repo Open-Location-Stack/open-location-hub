@@ -78,6 +78,7 @@ func OpenGeofenceProcessor(ctx context.Context, cfg config.KafkaShadowConfig, in
 		kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()),
 		kgo.ConsumeResetOffset(kgo.NoResetOffset()),
 		kgo.FetchIsolationLevel(kgo.ReadCommitted()),
+		kgo.KeepControlRecords(),
 		kgo.TransactionalID(group+"."+instance),
 		kgo.TransactionTimeout(20*time.Second),
 		kgo.BlockRebalanceOnPoll(),
@@ -246,6 +247,13 @@ func (w *GeofenceProcessor) process(ctx context.Context, fetches kgo.Fetches) er
 		if updates.frontier != nil && record.Offset < updates.frontier.NextOffset {
 			return fmt.Errorf("fence input partition %d offset %d precedes checkpoint %d", record.Partition, record.Offset, updates.frontier.NextOffset)
 		}
+		updates.frontier = &streampb.FenceMembershipFrontier{
+			InputTopicId: w.store.inputID[:], NextOffset: record.Offset + 1,
+			TransitionTopicId: w.store.outputID[:], TopologyVersion: fenceTopologyVersion,
+		}
+		if record.Attrs.IsControl() {
+			continue
+		}
 		started := time.Now()
 		inputs, err := w.evaluations(ctx, configurationDeadline, record, previous, updates)
 		if err != nil {
@@ -287,10 +295,6 @@ func (w *GeofenceProcessor) process(ctx context.Context, fetches kgo.Fetches) er
 				results = append(results, &kgo.Record{Topic: w.outputTopic, Partition: record.Partition, Key: key, Value: value})
 			}
 			outcomes = append(outcomes, fenceOutcome{trigger: trigger, outcome: outcome})
-		}
-		updates.frontier = &streampb.FenceMembershipFrontier{
-			InputTopicId: w.store.inputID[:], NextOffset: record.Offset + 1,
-			TransitionTopicId: w.store.outputID[:], TopologyVersion: fenceTopologyVersion,
 		}
 	}
 	checkpoints, err := w.store.fenceRecords(batch)

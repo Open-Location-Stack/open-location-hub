@@ -78,6 +78,7 @@ func OpenCollisionProcessor(ctx context.Context, cfg config.KafkaShadowConfig, i
 		kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()),
 		kgo.ConsumeResetOffset(kgo.NoResetOffset()),
 		kgo.FetchIsolationLevel(kgo.ReadCommitted()),
+		kgo.KeepControlRecords(),
 		kgo.TransactionalID(group+"."+instance),
 		kgo.TransactionTimeout(20*time.Second),
 		kgo.BlockRebalanceOnPoll(),
@@ -365,6 +366,9 @@ func (w *CollisionProcessor) process(ctx context.Context, fetches kgo.Fetches) e
 			batch[record.Partition] = updated
 		}
 		updated.frontier = &streampb.CollisionPairFrontier{InputTopicId: w.store.inputID[:], NextOffset: record.Offset + 1, TransitionTopicId: w.store.outputID[:], TopologyVersion: collisionTopologyVersion}
+		if record.Attrs.IsControl() {
+			continue
+		}
 		started := time.Now()
 		telemetry.RecordQueueWait(ctx, "collision_processor", max(0, started.Sub(record.Timestamp)))
 		records, err := w.processLocation(ctx, record, batch[0].pairs)

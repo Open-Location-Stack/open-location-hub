@@ -36,6 +36,7 @@ func OpenIngressLocationProcessor(ctx context.Context, cfg config.KafkaShadowCon
 		kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()),
 		kgo.ConsumeResetOffset(kgo.NoResetOffset()),
 		kgo.FetchIsolationLevel(kgo.ReadCommitted()),
+		kgo.KeepControlRecords(),
 		kgo.TransactionalID(group+"."+instance),
 		kgo.TransactionTimeout(20*time.Second),
 	)
@@ -76,8 +77,12 @@ func (r *IngressLocationProcessor) Run(ctx context.Context) error {
 		}
 
 		outputs := make([]*kgo.Record, 0, n)
-		unassociated := 0
+		handled, unassociated := 0, 0
 		for record := range fetches.RecordsAll() {
+			if record.Attrs.IsControl() {
+				continue
+			}
+			handled++
 			start := time.Now()
 			telemetry.RecordQueueWait(ctx, "asset_router", max(0, start.Sub(record.Timestamp)))
 			expanded, err := assetRecords(record.Value, r.outputTopic)
@@ -104,7 +109,7 @@ func (r *IngressLocationProcessor) Run(ctx context.Context) error {
 			outcome = "rebalanced"
 			unassociated = 0
 		}
-		for range n - unassociated {
+		for range handled - unassociated {
 			telemetry.RecordStreamHandled(ctx, "asset_router", "repartition", "none", "shadow", outcome)
 		}
 		for range unassociated {

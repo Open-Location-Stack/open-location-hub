@@ -95,6 +95,14 @@ it may publish the same revision again. The Hub ID, revision number and
 bundle digest identify those deliveries. The revision-aware estimator rejects
 gaps and conflicting duplicates.
 
+The transactional router, estimator, geofence and collision processors also
+consume Kafka transaction markers. They advance the input offset through each
+observed marker and commit any checkpoint frontier with that offset. Markers
+never enter the domain decoder or change estimates, memberships, contacts or
+deadlines. This keeps a caught-up worker restartable after Kafka removes the
+last transaction from an idle partition. An input offset that expires before
+the processor observes it still stops the worker for explicit recovery.
+
 The Compose defaults give each Kafka event log a six-hour retention window
 with independent overrides.
 
