@@ -98,6 +98,14 @@ Run the same startup command again to provision the broker and reconnect the
 local services. Current FORMATION API and Agent deployments need integration
 configuration and code to use those endpoints.
 
+Run `just formation-local outbox-topics` to provision the three FORMATION
+v1 output topics after starting the private broker. The command prints each
+topic ID for the API outbox configuration. Each topic has 16 partitions, one
+replica, and six-hour retention by default. `FORMATION_OUTBOX_RETENTION_MS`
+sets retention when provisioning a new broker. The command validates existing
+topics and leaves their settings in place. After broker replacement, reconcile
+the retained API outbox window before using the new topic IDs.
+
 Run the Alder Pump Works Hub fixture with `uv` and `jq` installed.
 
 ```bash

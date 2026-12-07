@@ -13,6 +13,38 @@ compose() {
   docker compose -p formation-local-spatial --env-file .env.example "${compose_files[@]}" "$@"
 }
 
+provision_outbox_topics() {
+  local retention="${FORMATION_OUTBOX_RETENTION_MS:-21600000}" segment=300000 topic description
+  if [[ ! "$retention" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' 'FORMATION_OUTBOX_RETENTION_MS must be a positive number of milliseconds' >&2
+    return 2
+  fi
+  if [[ "$retention" -lt "$segment" ]]; then segment="$retention"; fi
+  for topic in formation.object-history-movement.v1 formation.object-history-audit.v1 formation.object-projection.v1; do
+    compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+      --create --if-not-exists --topic "$topic" --partitions 16 --replication-factor 1 \
+      --config cleanup.policy=delete --config message.timestamp.type=LogAppendTime \
+      --config min.insync.replicas=1 --config "retention.ms=$retention" --config "segment.ms=$segment" >/dev/null
+    description="$(compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+      --describe --topic "$topic")"
+    awk -v topic="$topic" -v retention="$retention" -v segment="$segment" '
+      $1 == "Topic:" && $2 == topic && $3 == "TopicId:" {
+        split($10, configs, ",")
+        for (i in configs) settings[configs[i]] = 1
+        if ($6 != 16 || $8 != 1 || !settings["retention.ms=" retention] || !settings["segment.ms=" segment] ||
+            !settings["cleanup.policy=delete"] || !settings["min.insync.replicas=1"] ||
+            !settings["message.timestamp.type=LogAppendTime"]) exit 2
+        print topic "=" $4
+        found = 1
+      }
+      END { if (!found) exit 2 }
+    ' <<< "$description" || {
+      printf 'Existing Kafka topic does not match the FORMATION outbox profile: %s\n' "$topic" >&2
+      return 2
+    }
+  done
+}
+
 link_k3d_service() {
   local name="$1" container="$2" port="$3" address
   address="$(docker inspect --format '{{(index .NetworkSettings.Networks "k3d-formationmap").IPAddress}}' "$(compose ps -q "$container")")"
@@ -65,11 +97,14 @@ case "${1:-}" in
   token)
     DEMO_DEX_PORT=15557 local-hub/fetch_demo_token.sh .env.example
     ;;
+  outbox-topics)
+    provision_outbox_topics
+    ;;
   ps | logs | stop)
     compose "$@"
     ;;
   *)
-    printf '%s\n' 'Usage: formation-stack.sh {up|up-k3d|token|ps|logs|stop}' >&2
+    printf '%s\n' 'Usage: formation-stack.sh {up|up-k3d|token|outbox-topics|ps|logs|stop}' >&2
     exit 2
     ;;
 esac
