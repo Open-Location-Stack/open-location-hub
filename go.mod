@@ -1,6 +1,6 @@
 module github.com/formation-res/open-location-hub
 
-go 1.27.1
+go 1.27.4
 
 require (
 	github.com/MicahParks/keyfunc/v3 v3.8.2
