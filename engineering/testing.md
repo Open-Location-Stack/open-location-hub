@@ -82,6 +82,7 @@ After editing Python requirements, run `uv lock --project <directory>` before
 validation. Use `uv lock --upgrade --project <directory>` for a dependency refresh.
 
 Container builds use Go 1.27.4 and Alpine 3.24 for both build and runtime stages.
+The Compose migration images and integration PROJ shim use the same Go patch.
 The local Kafka profile uses PostgreSQL 17.11, Kafka 4.3.0, Mosquitto 2.1.2
 and Dex 2.45.1. The repository pins connector Python to 3.14.7.
 The demo monitoring images are declared in

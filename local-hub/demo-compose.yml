@@ -45,7 +45,7 @@ services:
       retries: 10
 
   migrate:
-    image: golang:1.27.1-alpine3.24
+    image: golang:1.27.4-alpine3.24
     working_dir: /workspace
     entrypoint: ["/bin/sh", "-lc"]
     command:
