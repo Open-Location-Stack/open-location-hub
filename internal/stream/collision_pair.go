@@ -74,7 +74,7 @@ func evaluateCollisionPair(input *streampb.CollisionPairInput, previous *collisi
 	state := &collisionPair{left: left, right: right, evaluatedAt: at, leading: leading}
 	var events []*streampb.CollisionTransition
 	if previous != nil && !previous.startedAt.IsZero() {
-		if deadline := previous.deadlines.Next(); !deadline.IsZero() && !deadline.After(at) {
+		if deadline := previous.nextDeadline(); !deadline.IsZero() && !deadline.After(at) {
 			_, expired, _, err := previous.expire(deadline)
 			if err != nil {
 				return nil, nil, "", err
@@ -172,7 +172,11 @@ func (p *collisionPair) generation() []byte {
 
 func (p *collisionPair) nextDeadline() time.Time {
 	if !p.startedAt.IsZero() {
-		return p.deadlines.Next()
+		expiry := timestampOrZero(min(p.left.sample.ExpiresAtUnixNano, p.right.sample.ExpiresAtUnixNano))
+		if next := p.deadlines.Next(); !next.IsZero() && next.Before(expiry) {
+			return next
+		}
+		return expiry
 	}
 	return timestampOrZero(max(p.left.sample.ExpiresAtUnixNano, p.right.sample.ExpiresAtUnixNano))
 }

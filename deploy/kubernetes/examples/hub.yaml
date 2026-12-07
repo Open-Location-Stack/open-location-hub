@@ -9,11 +9,10 @@ kafka:
   brokers: kafka-bootstrap.messaging.svc.cluster.local:9093
   authSecrets:
     api: location-hub-kafka-ingest
-    asset-router: location-hub-kafka-router
-    asset-estimator: location-hub-kafka-estimator
-    fence-worker: location-hub-kafka-fences
-    collision-cell-worker: location-hub-kafka-collision-cells
-    collision-pair-worker: location-hub-kafka-collision-pairs
+    ingress-location-processor: location-hub-kafka-router
+    location-kalman-filter-processor: location-hub-kafka-estimator
+    geofence-processor: location-hub-kafka-fences
+    collision-processor: location-hub-kafka-collision-processor
     config-relay: location-hub-kafka-relay
   caSecret: location-hub-kafka-ca
 telemetry:

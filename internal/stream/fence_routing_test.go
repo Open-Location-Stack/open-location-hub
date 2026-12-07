@@ -1,7 +1,6 @@
 package stream
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -13,56 +12,19 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestFenceRouterRetainsDepartedCoverageAcrossRestart(t *testing.T) {
+func TestFenceEvaluationsIncludeDepartedMembership(t *testing.T) {
 	t.Parallel()
-	const asset = "test-asset"
-	var delay gen.PositiveOrMinusOne
-	if err := delay.FromPositiveNumber(8000); err != nil {
-		t.Fatal(err)
-	}
 	fence := routingTestFence(t, 0, 50)
-	fence.ExitDelay = &delay
-	config := routingTestConfig(fence)
-	router := fenceRouter{topic: "fixture", partitions: 12}
-	origin := time.Unix(1700000000, 0)
-	ctx := context.Background()
-	first := routingTestEstimate(t, asset, 1, 0, nil)
-	entry, state, err := router.route(ctx, first, nil, config, origin.UnixNano())
-	if err != nil || len(entry) != 1 || len(state.GetInterests()) != 1 {
-		t.Fatalf("initial route did not retain a candidate: %d, %v", len(entry), err)
+	cfg := routingTestConfig(fence)
+	at := time.Unix(1700000000, 0)
+	estimate := routingTestEstimate(t, "asset", 2, 0.2, nil)
+	evaluations, err := fenceEvaluations(context.Background(), estimate, []string{fence.Id.String()}, cfg, at.UnixNano())
+	if err != nil || len(evaluations) != 1 || evaluations[0].FenceId != fence.Id.String() || evaluations[0].AssetSequence != 2 {
+		t.Fatalf("departed membership was not evaluated: %v %v", evaluations, err)
 	}
-	encoded, err := proto.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	state = new(streampb.FenceRoutingCheckpoint)
-	if err := proto.Unmarshal(encoded, state); err != nil {
-		t.Fatal(err)
-	}
-
-	jump := routingTestEstimate(t, asset, 2, 0.2, nil)
-	departure, state, err := router.route(ctx, jump, state, config, origin.Add(time.Second).UnixNano())
-	if err != nil || len(departure) != 1 || len(state.GetInterests()) != 1 {
-		t.Fatalf("cell jump missed the departed fence: %d, %v", len(departure), err)
-	}
-	if !bytes.Equal(entry[0].Key, departure[0].Key) || entry[0].Partition != departure[0].Partition {
-		t.Fatal("movement changed membership partition ownership")
-	}
-	var evaluation streampb.FenceEvaluation
-	if err := proto.Unmarshal(departure[0].Value, &evaluation); err != nil {
-		t.Fatal(err)
-	}
-	if evaluation.FenceId != fence.Id.String() || evaluation.AssetSequence != 2 ||
-		evaluation.ConfigurationRevision != config.revision || evaluation.ExitDelayNanos != int64(8*time.Second) {
-		t.Fatalf("unexpected departure input: %v", &evaluation)
-	}
-	if state.Interests[0].GetCertainlyExpiredAtUnixNano() != origin.Add(9*time.Second).UnixNano() {
-		t.Fatal("outside delay did not constrain the retained membership")
-	}
-	later := routingTestEstimate(t, asset, 3, 0.3, nil)
-	records, state, err := router.route(ctx, later, state, config, origin.Add(10*time.Second).UnixNano())
-	if err != nil || len(records) != 0 || len(state.GetInterests()) != 0 {
-		t.Fatalf("expired interest kept receiving inputs: %d, %v", len(records), err)
+	withoutMembership, err := fenceEvaluations(context.Background(), estimate, nil, cfg, at.UnixNano())
+	if err != nil || len(withoutMembership) != 0 {
+		t.Fatalf("unrelated fence evaluated an outside asset: %v %v", withoutMembership, err)
 	}
 }
 
@@ -72,13 +34,7 @@ func TestFenceRouterCancelsOnFloorChangeOrDeletion(t *testing.T) {
 	floor := 1.0
 	fence.Floor = &floor
 	config := routingTestConfig(fence)
-	router := fenceRouter{topic: "fixture", partitions: 12}
 	at := time.Unix(1700000000, 0)
-	estimate := routingTestEstimate(t, "asset", 1, 0, &floor)
-	_, state, err := router.route(context.Background(), estimate, nil, config, at.UnixNano())
-	if err != nil {
-		t.Fatal(err)
-	}
 	newFloor := 2.0
 	cases := []struct {
 		name   string
@@ -91,13 +47,12 @@ func TestFenceRouterCancelsOnFloorChangeOrDeletion(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			location := routingTestEstimate(t, "asset", 2, 0, tc.floor)
-			records, next, err := router.route(context.Background(), location, state, tc.config, at.Add(time.Second).UnixNano())
-			if err != nil || len(records) != 1 || len(next.GetInterests()) != 0 {
+			records, err := fenceEvaluations(context.Background(), location, []string{fence.Id.String()}, tc.config, at.Add(time.Second).UnixNano())
+			if err != nil || len(records) != 1 {
 				t.Fatalf("cancellation did not release membership: %d, %v", len(records), err)
 			}
-			var evaluation streampb.FenceEvaluation
-			if err := proto.Unmarshal(records[0].Value, &evaluation); err != nil || evaluation.Action != streampb.FenceEvaluation_ACTION_CANCEL {
-				t.Fatalf("unexpected routing action: %v %v", &evaluation, err)
+			if records[0].Action != streampb.FenceEvaluation_ACTION_CANCEL {
+				t.Fatalf("unexpected routing action: %v", records[0])
 			}
 		})
 	}
@@ -109,7 +64,7 @@ func TestFenceRouterWrapsTrackableExtentAtAntimeridian(t *testing.T) {
 	config := routingTestConfig(fence)
 	config.shards[configurationShard("asset")].trackables = map[string]gen.Trackable{"asset": {Radius: proto.Float64(200)}}
 	estimate := routingTestEstimate(t, "asset", 1, -179.999, nil)
-	records, _, err := (fenceRouter{topic: "fixture", partitions: 12}).route(context.Background(), estimate, nil, config, time.Unix(1700000000, 0).UnixNano())
+	records, err := fenceEvaluations(context.Background(), estimate, nil, config, time.Unix(1700000000, 0).UnixNano())
 	if err != nil || len(records) != 1 {
 		t.Fatalf("wrapped trackable extent did not reach the nearby fence: %d, %v", len(records), err)
 	}

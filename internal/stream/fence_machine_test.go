@@ -8,7 +8,6 @@ import (
 
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	streampb "github.com/formation-res/open-location-hub/internal/stream/pb"
-	"google.golang.org/protobuf/proto"
 )
 
 func TestFenceDeadlineQueueOrdersTiesAndUpdatesInPlace(t *testing.T) {
@@ -37,50 +36,42 @@ func TestFenceMachineRestoresAndFencesExitTimers(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := routingTestConfig(fence)
-	router := fenceRouter{topic: "fixture", partitions: 12}
 	machine := fenceMachine{geometry: make(map[string]gen.Fence)}
 	ctx := context.Background()
 	start := time.Unix(1700000000, 0).UTC()
 	first := routingTestEstimate(t, "asset", 1, 0, nil)
 	first.EventId = bytes.Repeat([]byte{1}, 32)
-	records, ledger, err := router.route(ctx, first, nil, config, start.UnixNano())
+	records, err := fenceEvaluations(ctx, first, nil, config, start.UnixNano())
 	if err != nil || len(records) != 1 {
 		t.Fatalf("route entry: %v", err)
 	}
-	entry := new(streampb.FenceEvaluation)
-	if err := proto.Unmarshal(records[0].Value, entry); err != nil {
-		t.Fatal(err)
-	}
+	entry := records[0]
 	state, transitions, _, err := machine.evaluate(entry, nil)
 	if err != nil || state == nil || len(transitions) != 1 || transitions[0].Kind != streampb.FenceTransition_KIND_ENTRY {
 		t.Fatalf("expected entry, got %v and %v", transitions, err)
 	}
 	jump := routingTestEstimate(t, "asset", 2, 0.3, nil)
 	jump.EventId = bytes.Repeat([]byte{2}, 32)
-	records, _, err = router.route(ctx, jump, ledger, config, start.Add(time.Second).UnixNano())
+	records, err = fenceEvaluations(ctx, jump, []string{state.observation.FenceId}, config, start.Add(time.Second).UnixNano())
 	if err != nil || len(records) != 1 {
 		t.Fatalf("route cell jump: %v", err)
 	}
-	record := records[0]
-	outside := new(streampb.FenceEvaluation)
-	if err := proto.Unmarshal(record.Value, outside); err != nil {
-		t.Fatal(err)
-	}
+	outside := records[0]
 	deadline := start.Add(9 * time.Second)
 	state, transitions, _, err = machine.evaluate(outside, state)
 	if err != nil || state == nil || len(transitions) != 0 || !state.deadlines.Next().Equal(deadline) {
 		t.Fatalf("expected pending exit, got %v and %v", transitions, err)
 	}
-	key := string(record.Key)
+	key := string(fenceMembershipKey(outside.OriginHubId, outside.FenceId, outside.TrackableId))
 	partition := &partitionMemberships{members: map[string]*fenceMembership{key: state}, frontier: &streampb.FenceMembershipFrontier{NextOffset: 2}}
 	store := checkpointStore{topic: "checkpoint"}
-	checkpoints, err := store.fenceRecords(map[int32]*partitionMemberships{record.Partition: partition})
+	checkpoints, err := store.fenceRecords(map[int32]*partitionMemberships{0: partition})
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored := &partitionMemberships{members: make(map[string]*fenceMembership)}
+	restored := &partitionMemberships{members: make(map[string]*fenceMembership), byAsset: make(map[string]map[string]*fenceMembership)}
 	for _, checkpoint := range checkpoints {
-		if err := applyFenceCheckpoint(restored, checkpoint, router.partitions); err != nil {
+		if err := applyFenceCheckpoint(restored, checkpoint); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -111,28 +102,24 @@ func TestFenceMachineExpiresBeforeNextObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := routingTestConfig(fence)
-	router := fenceRouter{topic: "fixture", partitions: 12}
 	machine := fenceMachine{geometry: make(map[string]gen.Fence)}
 	now := time.Unix(1700000000, 0)
 	var state *fenceMembership
-	var ledger *streampb.FenceRoutingCheckpoint
+	var active []string
 	for sequence := uint64(1); sequence <= 2; sequence++ {
 		estimate := routingTestEstimate(t, "asset", sequence, 0, nil)
-		records, nextLedger, err := router.route(context.Background(), estimate, ledger, config, now.UnixNano())
+		records, err := fenceEvaluations(context.Background(), estimate, active, config, now.UnixNano())
 		if err != nil || len(records) != 1 {
 			t.Fatalf("route transition: %v", err)
 		}
-		var input streampb.FenceEvaluation
-		if err := proto.Unmarshal(records[0].Value, &input); err != nil {
-			t.Fatal(err)
-		}
-		next, events, _, err := machine.evaluate(&input, state)
+		input := records[0]
+		next, events, _, err := machine.evaluate(input, state)
 		if err != nil || next == nil || len(events) != int(sequence) || events[len(events)-1].Kind != streampb.FenceTransition_KIND_ENTRY {
 			t.Fatalf("unexpected events at sequence %d: %v, %v", sequence, events, err)
 		}
 		if sequence == 2 && (events[0].Kind != streampb.FenceTransition_KIND_EXIT || events[0].OccurredAtUnixNano != now.UnixNano()) {
 			t.Fatalf("previous membership did not expire before re-entry: %v", events)
 		}
-		state, ledger, now = next, nextLedger, now.Add(time.Second)
+		state, active, now = next, []string{next.observation.FenceId}, now.Add(time.Second)
 	}
 }

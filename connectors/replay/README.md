@@ -30,16 +30,12 @@ Replay behavior:
 
 ## Shared Local Hub
 
-Start the reusable local hub runtime first:
-
-```bash
-local-hub/start_demo.sh
-```
+Start the gateway and processors using the [local Kafka setup](../../local-hub/README.md).
 
 Fetch an admin token when auth is enabled:
 
 ```bash
-local-hub/fetch_demo_token.sh
+local-hub/fetch_demo_token.sh .env.example
 ```
 
 ## Required Inputs
@@ -64,11 +60,7 @@ Optional but recommended:
 
 ## Setup
 
-1. Start the shared local hub:
-
-```bash
-local-hub/start_demo.sh
-```
+1. Start the [local Kafka setup](../../local-hub/README.md).
 
 2. Copy `.env.example` to `.env.local`:
 
@@ -173,7 +165,7 @@ replay window is compressed to the target duration. For each run it records:
 - expected replay window and actual runtime
 - logged, scheduled, and synthetic location counts
 - whether the run finished before timeout
-- native, decision, collision, event-bus and WebSocket delivery drop deltas from the Hub's authenticated runtime diagnostics
+- gateway subscriber and WebSocket delivery drop deltas from the authenticated runtime diagnostics
 - raw `location_updates` observed during replay
 - derived `trackable_motions` observed during replay
 - `fence_events` split into entry and exit counts
@@ -182,7 +174,7 @@ replay window is compressed to the target duration. For each run it records:
 Use the [airport functional profile](benchmarks/opensky-germany-2026-04-08/README.md#functional-profile)
 to require successful replay, location and motion delivery, airport fence
 entry and exit, and collision events. The reported replay rate is the publisher
-rate. Observed WebSocket counts reflect batching, throttling and coalescing.
+rate. For exact stream counts, read committed Kafka records. WebSocket delivery can coalesce location and motion updates.
 
 Run it against the shared local hub:
 
@@ -190,9 +182,7 @@ Run it against the shared local hub:
 uv run --project connectors/replay python connectors/replay/benchmark.py
 ```
 
-The script uses `HUB_HTTP_URL`, `HUB_WS_URL`, and `HUB_TOKEN` when set. If
-`HUB_TOKEN` is missing, it falls back to `local-hub/fetch_demo_token.sh` when
-available.
+The script uses `HUB_HTTP_URL`, `HUB_WS_URL`, and `HUB_TOKEN` when set. Set `HUB_TOKEN` explicitly when using the local Kafka stack.
 
 ## Input Format
 
@@ -255,8 +245,7 @@ Batching behavior:
   name, properties, and configured radius
 
 
-For Open Location Hub 0.2, vendor-specific technology labels are mapped to
-`unknown` and retained in `properties.upstream_provider_type`; files are not
-rewritten. Local-coordinate recordings require their source zone (or matching
+The replay connector maps vendor-specific technology labels to `unknown` and
+preserves the original label in `properties.upstream_provider_type`. Local-coordinate recordings require their source zone (or matching
 zone `foreign_id`) to be configured before replay. Import its GCPs for geographic
 projection, or create an explicitly incomplete zone for native local data only.

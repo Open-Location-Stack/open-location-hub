@@ -29,11 +29,9 @@ Optional:
 
 - Hub MUST map proximity data to a zone and derive `Location` for normal processing.
 - Zone type validation MUST ensure proximity zone types (RFID/iBeacon).
-- The hub applies stateful proximity resolution before emitting the derived `Location`.
-- Default hub behavior:
-  - enter the first confirmed proximity zone immediately
-  - switch to the zone reported by each accepted observation
-  - derive a WGS84 location from that zone, inheriting its floor
-- Hysteresis is disabled by default. Explicit nonzero grace/dwell settings enable the optional hub-specific behavior.
-- This repository implements hub-specific resolver tuning via zone extension properties, not new OMLOX top-level fields.
-- `Proximity.properties` remains informational in this phase and does not override configured zone resolution policy.
+- Kafka ingress resolves each observation to a configured zone by its ID or
+  foreign ID. The WGS84 location inherits the zone's position and floor.
+- A configured minimum confidence applies before the Hub commits the batch.
+  The zone can override the default via `properties.proximity_resolution`.
+- One Kafka observation record carries the original proximity and the
+  resolved location. The gateway publishes both from committed records.

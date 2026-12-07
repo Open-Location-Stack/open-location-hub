@@ -14,10 +14,10 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-func runAssetEstimator(ctx context.Context) error {
+func runLocationKalmanFilterProcessor(ctx context.Context) error {
 	cfg, err := config.FromEnv()
 	if err != nil {
-		return fmt.Errorf("load asset-estimator config: %w", err)
+		return fmt.Errorf("load location-kalman-filter-processor config: %w", err)
 	}
 	input := workerEnv("KAFKA_ASSET_INPUT_TOPIC", "location-hub.asset-inputs.v1")
 	output := workerEnv("KAFKA_ESTIMATE_TOPIC", "location-hub.motion-estimates.v1")
@@ -30,7 +30,7 @@ func runAssetEstimator(ctx context.Context) error {
 		}
 	}
 	if cfg.Telemetry.ServiceName == "open-location-hub" {
-		cfg.Telemetry.ServiceName = "open-location-hub-asset-estimator"
+		cfg.Telemetry.ServiceName = "open-location-hub-location-kalman-filter-processor"
 	}
 	telemetry, err := observability.NewRuntime(ctx, cfg.Telemetry, cfg.HubID)
 	if err != nil {
@@ -40,12 +40,6 @@ func runAssetEstimator(ctx context.Context) error {
 	ctx = observability.WithRuntime(ctx, telemetry)
 	group, workerCtx := errgroup.WithContext(ctx)
 	var estimatorConfiguration *stream.EstimatorConfiguration
-	fenceInputTopic := strings.TrimSpace(os.Getenv("KAFKA_FENCE_INPUT_TOPIC"))
-	collisionCellTopic := strings.TrimSpace(os.Getenv("KAFKA_COLLISION_CELL_TOPIC"))
-	spatial := fenceInputTopic != "" || collisionCellTopic != ""
-	if spatial && strings.TrimSpace(os.Getenv("HUB_CONFIG_READ_URL")) == "" {
-		return fmt.Errorf("HUB_CONFIG_READ_URL is required for spatial routing")
-	}
 	if snapshotURL := strings.TrimSpace(os.Getenv("HUB_CONFIG_READ_URL")); snapshotURL != "" {
 		if cfg.HubID == "" {
 			return fmt.Errorf("HUB_ID is required for the estimator configuration watch")
@@ -63,17 +57,16 @@ func runAssetEstimator(ctx context.Context) error {
 			return fmt.Errorf("open estimator configuration database: %w", err)
 		}
 		defer db.Close()
-		watch, err := stream.OpenConfigurationWatch(ctx, cfg.KafkaShadow, db, topic, cfg.HubID, maxStale, spatial)
+		watch, err := stream.OpenConfigurationWatch(ctx, cfg.KafkaShadow, db, topic, cfg.HubID, maxStale, false)
 		if err != nil {
 			return fmt.Errorf("initialize estimator configuration watch: %w", err)
 		}
 		defer watch.Close()
 		estimatorConfiguration = &stream.EstimatorConfiguration{
 			Watch: watch, LocationTTL: cfg.StateLocationTTL, ProximityTTL: cfg.StateProximityTTL,
-			FenceInputTopic: fenceInputTopic, CollisionCellTopic: collisionCellTopic, CollisionTTL: cfg.CollisionStateTTL,
 		}
 	}
-	worker, err := stream.OpenEstimateWorker(workerCtx, cfg.KafkaShadow, input, output, state, instance, estimatorConfiguration)
+	worker, err := stream.OpenLocationKalmanFilterProcessor(workerCtx, cfg.KafkaShadow, input, output, state, instance, estimatorConfiguration)
 	if err != nil {
 		return fmt.Errorf("initialize estimator: %w", err)
 	}

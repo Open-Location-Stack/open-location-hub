@@ -2,21 +2,18 @@
 {{- $roles := list (dict "name" "api" "replicas" 1 "database" "runtime" "port" 8080) -}}
 {{- if .Values.kafka.enabled -}}
 {{- $roles = concat $roles (list
-  (dict "name" "asset-router" "replicas" .Values.kafka.routerReplicas "database" "" "port" 8081)
-  (dict "name" "asset-estimator" "replicas" .Values.kafka.estimatorReplicas "database" "" "port" 8081)
+  (dict "name" "ingress-location-processor" "replicas" .Values.kafka.routerReplicas "database" "" "port" 8081)
+  (dict "name" "location-kalman-filter-processor" "replicas" .Values.kafka.estimatorReplicas "database" "" "port" 8081)
   (dict "name" "config-relay" "replicas" 1 "database" "relay" "port" 8081)) -}}
 {{- end -}}
 {{- if gt (int .Values.kafka.fenceReplicas) 0 -}}
-{{- $roles = append $roles (dict "name" "fence-worker" "replicas" .Values.kafka.fenceReplicas "database" "" "port" 8081) -}}
+{{- $roles = append $roles (dict "name" "geofence-processor" "replicas" .Values.kafka.fenceReplicas "database" "" "port" 8081) -}}
 {{- end -}}
-{{- if gt (int .Values.kafka.collisionCellReplicas) 0 -}}
-{{- $roles = append $roles (dict "name" "collision-cell-worker" "replicas" .Values.kafka.collisionCellReplicas "database" "" "port" 8081) -}}
-{{- end -}}
-{{- if gt (int .Values.kafka.collisionPairReplicas) 0 -}}
-{{- $roles = append $roles (dict "name" "collision-pair-worker" "replicas" .Values.kafka.collisionPairReplicas "database" "" "port" 8081) -}}
+{{- if .Values.kafka.collisionProviderIDs -}}
+{{- $roles = append $roles (dict "name" "collision-processor" "replicas" 1 "database" "" "port" 8081) -}}
 {{- end -}}
 {{- range $role := $roles }}
-{{- $configReader := and (eq $role.name "asset-estimator") $root.Values.kafka.estimatorConfigSecret }}
+{{- $configReader := and (has $role.name (list "location-kalman-filter-processor" "geofence-processor" "collision-processor")) $root.Values.kafka.configReaderSecret }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -33,7 +30,7 @@ metadata:
     app.kubernetes.io/component: {{ $role.name }}
 spec:
   replicas: {{ $role.replicas }}
-  {{- if has $role.name (list "api" "config-relay") }}
+  {{- if has $role.name (list "api" "config-relay" "collision-processor") }}
   strategy:
     type: Recreate
   {{- end }}
@@ -150,7 +147,7 @@ spec:
             - name: KAFKA_GATEWAY_FENCE_TOPIC
               value: {{ $root.Values.kafka.topics.fenceTransitions | quote }}
             {{- end }}
-            {{- if gt (int $root.Values.kafka.collisionPairReplicas) 0 }}
+            {{- if $root.Values.kafka.collisionProviderIDs }}
             - name: KAFKA_GATEWAY_COLLISION_TOPIC
               value: {{ $root.Values.kafka.topics.collisionTransitions | quote }}
             {{- end }}
@@ -174,42 +171,24 @@ spec:
             - name: HUB_CONFIG_READ_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ $root.Values.kafka.estimatorConfigSecret }}
+                  name: {{ $root.Values.kafka.configReaderSecret }}
                   key: POSTGRES_URL
             - name: HUB_CONFIG_MAX_STALE
               value: {{ $root.Values.kafka.configMaxStale | quote }}
-            {{- if $root.Values.kafka.fenceRouting }}
-            - name: KAFKA_FENCE_INPUT_TOPIC
-              value: {{ required "Set kafka.topics.fenceEvaluations" $root.Values.kafka.topics.fenceEvaluations | quote }}
             {{- end }}
-            {{- if $root.Values.kafka.collisionRouting }}
-            - name: KAFKA_COLLISION_CELL_TOPIC
-              value: {{ required "Set kafka.topics.collisionCells" $root.Values.kafka.topics.collisionCells | quote }}
-            {{- end }}
-            {{- end }}
-            {{- if eq $role.name "fence-worker" }}
-            - name: KAFKA_FENCE_INPUT_TOPIC
-              value: {{ required "Set kafka.topics.fenceEvaluations" $root.Values.kafka.topics.fenceEvaluations | quote }}
+            {{- if eq $role.name "geofence-processor" }}
             - name: KAFKA_FENCE_TRANSITION_TOPIC
-              value: {{ required "Set kafka.topics.fenceTransitions" $root.Values.kafka.topics.fenceTransitions | quote }}
+              value: {{ $root.Values.kafka.topics.fenceTransitions | quote }}
             - name: KAFKA_FENCE_STATE_TOPIC
-              value: {{ required "Set kafka.topics.fenceState" $root.Values.kafka.topics.fenceState | quote }}
+              value: {{ $root.Values.kafka.topics.fenceState | quote }}
             {{- end }}
-            {{- if eq $role.name "collision-cell-worker" }}
-            - name: KAFKA_COLLISION_CELL_TOPIC
-              value: {{ required "Set kafka.topics.collisionCells" $root.Values.kafka.topics.collisionCells | quote }}
-            - name: KAFKA_COLLISION_PAIR_TOPIC
-              value: {{ required "Set kafka.topics.collisionPairs" $root.Values.kafka.topics.collisionPairs | quote }}
-            - name: KAFKA_COLLISION_CELL_STATE_TOPIC
-              value: {{ required "Set kafka.topics.collisionCellState" $root.Values.kafka.topics.collisionCellState | quote }}
-            {{- end }}
-            {{- if eq $role.name "collision-pair-worker" }}
-            - name: KAFKA_COLLISION_PAIR_TOPIC
-              value: {{ required "Set kafka.topics.collisionPairs" $root.Values.kafka.topics.collisionPairs | quote }}
+            {{- if eq $role.name "collision-processor" }}
+            - name: KAFKA_COLLISION_PROVIDER_IDS
+              value: {{ join "," $root.Values.kafka.collisionProviderIDs | quote }}
             - name: KAFKA_COLLISION_TRANSITION_TOPIC
-              value: {{ required "Set kafka.topics.collisionTransitions" $root.Values.kafka.topics.collisionTransitions | quote }}
-            - name: KAFKA_COLLISION_PAIR_STATE_TOPIC
-              value: {{ required "Set kafka.topics.collisionPairState" $root.Values.kafka.topics.collisionPairState | quote }}
+              value: {{ $root.Values.kafka.topics.collisionTransitions | quote }}
+            - name: KAFKA_COLLISION_STATE_TOPIC
+              value: {{ $root.Values.kafka.topics.collisionState | quote }}
             {{- end }}
             {{- if $root.Values.telemetry.metricsEndpoint }}
             - name: OTEL_ENABLED

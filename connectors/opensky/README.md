@@ -28,16 +28,12 @@ Alternate built-in presets:
 
 ## Shared Local Hub
 
-Start the reusable local hub runtime first:
-
-```bash
-local-hub/start_demo.sh
-```
+Start the gateway and processors using the [local Kafka setup](../../local-hub/README.md).
 
 Fetch an admin token when auth is enabled:
 
 ```bash
-local-hub/fetch_demo_token.sh
+local-hub/fetch_demo_token.sh .env.example
 ```
 
 ## Required Inputs
@@ -57,11 +53,7 @@ Optional tuning:
 
 ## Setup
 
-1. Start the shared local hub:
-
-```bash
-local-hub/start_demo.sh
-```
+1. Start the [local Kafka setup](../../local-hub/README.md).
 
 2. Copy `.env.example` to `.env.local`:
 

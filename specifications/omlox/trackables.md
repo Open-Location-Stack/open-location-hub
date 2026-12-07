@@ -69,13 +69,13 @@ Current repository behavior:
   Expressions are limited to 4096 bytes and 64 nested groups.
 - Provider location streams remain independent of the selected trackable location.
   Motion read endpoints work with collision processing disabled.
-- The optional Kalman stage processes only selected observations. A provider/source
-  switch or backwards selected event time resets its previous filter state.
-
-`force_location_update=true` on trackable creation/update selects from retained
-observations of the assigned providers without modifying those provider records.
-Reprocessing an unchanged motion does not replay a motion notification; containment
-is re-evaluated so an actual fence transition can still emit an event.
+- The Location Kalman Filter Processor owns the trackable's estimates and
+  filter state. A source/frame switch or a backwards selected event time
+  resets the filter. With revision-aware selection enabled, metadata changes
+  take effect for an asset on its next input.
+- The REST `force_location_update` parameter reprocesses gateway projections
+  from retained provider locations. It does not append an input to Kafka
+  or trigger a new revision in the processor's state.
 
 ## Circular extent and collisions
 
@@ -83,13 +83,14 @@ is re-evaluated so an actual fence transition can still emit an event.
 set, motion geometry is a 64-segment approximation of the circle around the selected
 position. Arbitrary supplied polygon bounding boxes do not determine collisions.
 
-When collision processing is enabled, each significant intersecting update emits
+The Collision Processor evaluates estimates from configured providers in a
+tracking area. Each significant intersecting update emits
 `collision_start` or `colliding`. The trackable updated last is first in the pair.
 Active pairs are considered even after a move outside the spatial search window.
 Table 14 controls separation: provider values override each trackable's values,
 exit tolerances add, and timeout values use the maximum of the two sides (infinity
 wins). The minimum active separation deadline emits `collision_end` without another
-position update. Observation cache expiry does not silently remove a collision.
+position update. Sample expiry in the Collision Processor also ends active contacts.
 
 Explicit floors must match. With known z-coordinates and explicit extrusions,
 vertical intervals must intersect; zero extrusion is a plane. Missing extrusion is

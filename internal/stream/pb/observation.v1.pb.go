@@ -118,7 +118,7 @@ func (x FenceEvaluation_Action) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FenceEvaluation_Action.Descriptor instead.
 func (FenceEvaluation_Action) EnumDescriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{6, 0}
+	return file_observation_v1_proto_rawDescGZIP(), []int{5, 0}
 }
 
 type FenceTransition_Kind int32
@@ -167,59 +167,7 @@ func (x FenceTransition_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FenceTransition_Kind.Descriptor instead.
 func (FenceTransition_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{8, 0}
-}
-
-type CollisionCellInput_Action int32
-
-const (
-	CollisionCellInput_ACTION_UNSPECIFIED CollisionCellInput_Action = 0
-	CollisionCellInput_ACTION_UPSERT      CollisionCellInput_Action = 1
-	CollisionCellInput_ACTION_WITHDRAW    CollisionCellInput_Action = 2
-	CollisionCellInput_ACTION_EXPIRE      CollisionCellInput_Action = 3
-)
-
-// Enum value maps for CollisionCellInput_Action.
-var (
-	CollisionCellInput_Action_name = map[int32]string{
-		0: "ACTION_UNSPECIFIED",
-		1: "ACTION_UPSERT",
-		2: "ACTION_WITHDRAW",
-		3: "ACTION_EXPIRE",
-	}
-	CollisionCellInput_Action_value = map[string]int32{
-		"ACTION_UNSPECIFIED": 0,
-		"ACTION_UPSERT":      1,
-		"ACTION_WITHDRAW":    2,
-		"ACTION_EXPIRE":      3,
-	}
-)
-
-func (x CollisionCellInput_Action) Enum() *CollisionCellInput_Action {
-	p := new(CollisionCellInput_Action)
-	*p = x
-	return p
-}
-
-func (x CollisionCellInput_Action) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (CollisionCellInput_Action) Descriptor() protoreflect.EnumDescriptor {
-	return file_observation_v1_proto_enumTypes[3].Descriptor()
-}
-
-func (CollisionCellInput_Action) Type() protoreflect.EnumType {
-	return &file_observation_v1_proto_enumTypes[3]
-}
-
-func (x CollisionCellInput_Action) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use CollisionCellInput_Action.Descriptor instead.
-func (CollisionCellInput_Action) EnumDescriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{13, 0}
+	return file_observation_v1_proto_rawDescGZIP(), []int{7, 0}
 }
 
 // Observation is the internal ingress envelope. The payload uses the matching
@@ -580,18 +528,16 @@ func (x *MotionEstimate) GetTriggerAssetInputId() []byte {
 // topic is co-partitioned with the asset input topic. The last record per key
 // survives expiry of the event topics.
 type EstimateCheckpoint struct {
-	state               protoimpl.MessageState      `protogen:"open.v1"`
-	SchemaVersion       uint32                      `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
-	Sequence            uint64                      `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	ObservedAtUnixNano  int64                       `protobuf:"varint,3,opt,name=observed_at_unix_nano,json=observedAtUnixNano,proto3" json:"observed_at_unix_nano,omitempty"`
-	Frame               []byte                      `protobuf:"bytes,4,opt,name=frame,proto3" json:"frame,omitempty"`
-	Axes                []*EstimateCheckpoint_Axis  `protobuf:"bytes,5,rep,name=axes,proto3" json:"axes,omitempty"`
-	Position            []float64                   `protobuf:"fixed64,6,rep,packed,name=position,proto3" json:"position,omitempty"`
-	Candidates          []*AssetInput               `protobuf:"bytes,7,rep,name=candidates,proto3" json:"candidates,omitempty"`
-	SelectedInputId     []byte                      `protobuf:"bytes,8,opt,name=selected_input_id,json=selectedInputId,proto3" json:"selected_input_id,omitempty"`
-	EvaluatedAtUnixNano int64                       `protobuf:"varint,9,opt,name=evaluated_at_unix_nano,json=evaluatedAtUnixNano,proto3" json:"evaluated_at_unix_nano,omitempty"`
-	FenceRouting        *FenceRoutingCheckpoint     `protobuf:"bytes,10,opt,name=fence_routing,json=fenceRouting,proto3" json:"fence_routing,omitempty"`
-	CollisionRouting    *CollisionRoutingCheckpoint `protobuf:"bytes,11,opt,name=collision_routing,json=collisionRouting,proto3" json:"collision_routing,omitempty"`
+	state               protoimpl.MessageState     `protogen:"open.v1"`
+	SchemaVersion       uint32                     `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
+	Sequence            uint64                     `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	ObservedAtUnixNano  int64                      `protobuf:"varint,3,opt,name=observed_at_unix_nano,json=observedAtUnixNano,proto3" json:"observed_at_unix_nano,omitempty"`
+	Frame               []byte                     `protobuf:"bytes,4,opt,name=frame,proto3" json:"frame,omitempty"`
+	Axes                []*EstimateCheckpoint_Axis `protobuf:"bytes,5,rep,name=axes,proto3" json:"axes,omitempty"`
+	Position            []float64                  `protobuf:"fixed64,6,rep,packed,name=position,proto3" json:"position,omitempty"`
+	Candidates          []*AssetInput              `protobuf:"bytes,7,rep,name=candidates,proto3" json:"candidates,omitempty"`
+	SelectedInputId     []byte                     `protobuf:"bytes,8,opt,name=selected_input_id,json=selectedInputId,proto3" json:"selected_input_id,omitempty"`
+	EvaluatedAtUnixNano int64                      `protobuf:"varint,9,opt,name=evaluated_at_unix_nano,json=evaluatedAtUnixNano,proto3" json:"evaluated_at_unix_nano,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -689,35 +635,16 @@ func (x *EstimateCheckpoint) GetEvaluatedAtUnixNano() int64 {
 	return 0
 }
 
-func (x *EstimateCheckpoint) GetFenceRouting() *FenceRoutingCheckpoint {
-	if x != nil {
-		return x.FenceRouting
-	}
-	return nil
-}
-
-func (x *EstimateCheckpoint) GetCollisionRouting() *CollisionRoutingCheckpoint {
-	if x != nil {
-		return x.CollisionRouting
-	}
-	return nil
-}
-
 // EstimatorFrontier binds a partition's materialized state to the exact input
 // generation and next offset committed with it.
 type EstimatorFrontier struct {
-	state                   protoimpl.MessageState `protogen:"open.v1"`
-	InputTopicId            []byte                 `protobuf:"bytes,1,opt,name=input_topic_id,json=inputTopicId,proto3" json:"input_topic_id,omitempty"`
-	NextOffset              int64                  `protobuf:"varint,2,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
-	ConfigurationAware      bool                   `protobuf:"varint,3,opt,name=configuration_aware,json=configurationAware,proto3" json:"configuration_aware,omitempty"`
-	ConfigurationRevision   int64                  `protobuf:"varint,4,opt,name=configuration_revision,json=configurationRevision,proto3" json:"configuration_revision,omitempty"`
-	FenceRouting            bool                   `protobuf:"varint,5,opt,name=fence_routing,json=fenceRouting,proto3" json:"fence_routing,omitempty"`
-	FenceInputTopicId       []byte                 `protobuf:"bytes,6,opt,name=fence_input_topic_id,json=fenceInputTopicId,proto3" json:"fence_input_topic_id,omitempty"`
-	FenceInputPartitions    int32                  `protobuf:"varint,7,opt,name=fence_input_partitions,json=fenceInputPartitions,proto3" json:"fence_input_partitions,omitempty"`
-	CollisionCellTopicId    []byte                 `protobuf:"bytes,8,opt,name=collision_cell_topic_id,json=collisionCellTopicId,proto3" json:"collision_cell_topic_id,omitempty"`
-	CollisionCellPartitions int32                  `protobuf:"varint,9,opt,name=collision_cell_partitions,json=collisionCellPartitions,proto3" json:"collision_cell_partitions,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	InputTopicId          []byte                 `protobuf:"bytes,1,opt,name=input_topic_id,json=inputTopicId,proto3" json:"input_topic_id,omitempty"`
+	NextOffset            int64                  `protobuf:"varint,2,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
+	ConfigurationAware    bool                   `protobuf:"varint,3,opt,name=configuration_aware,json=configurationAware,proto3" json:"configuration_aware,omitempty"`
+	ConfigurationRevision int64                  `protobuf:"varint,4,opt,name=configuration_revision,json=configurationRevision,proto3" json:"configuration_revision,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *EstimatorFrontier) Reset() {
@@ -778,103 +705,6 @@ func (x *EstimatorFrontier) GetConfigurationRevision() int64 {
 	return 0
 }
 
-func (x *EstimatorFrontier) GetFenceRouting() bool {
-	if x != nil {
-		return x.FenceRouting
-	}
-	return false
-}
-
-func (x *EstimatorFrontier) GetFenceInputTopicId() []byte {
-	if x != nil {
-		return x.FenceInputTopicId
-	}
-	return nil
-}
-
-func (x *EstimatorFrontier) GetFenceInputPartitions() int32 {
-	if x != nil {
-		return x.FenceInputPartitions
-	}
-	return 0
-}
-
-func (x *EstimatorFrontier) GetCollisionCellTopicId() []byte {
-	if x != nil {
-		return x.CollisionCellTopicId
-	}
-	return nil
-}
-
-func (x *EstimatorFrontier) GetCollisionCellPartitions() int32 {
-	if x != nil {
-		return x.CollisionCellPartitions
-	}
-	return 0
-}
-
-// FenceRoutingCheckpoint retains possible memberships across cell jumps and
-// replica reassignment. Safe expiry is measured in the input processing clock.
-type FenceRoutingCheckpoint struct {
-	state                 protoimpl.MessageState             `protogen:"open.v1"`
-	ProcessedAtUnixNano   int64                              `protobuf:"varint,1,opt,name=processed_at_unix_nano,json=processedAtUnixNano,proto3" json:"processed_at_unix_nano,omitempty"`
-	ConfigurationRevision int64                              `protobuf:"varint,2,opt,name=configuration_revision,json=configurationRevision,proto3" json:"configuration_revision,omitempty"`
-	Interests             []*FenceRoutingCheckpoint_Interest `protobuf:"bytes,3,rep,name=interests,proto3" json:"interests,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
-}
-
-func (x *FenceRoutingCheckpoint) Reset() {
-	*x = FenceRoutingCheckpoint{}
-	mi := &file_observation_v1_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *FenceRoutingCheckpoint) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*FenceRoutingCheckpoint) ProtoMessage() {}
-
-func (x *FenceRoutingCheckpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use FenceRoutingCheckpoint.ProtoReflect.Descriptor instead.
-func (*FenceRoutingCheckpoint) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *FenceRoutingCheckpoint) GetProcessedAtUnixNano() int64 {
-	if x != nil {
-		return x.ProcessedAtUnixNano
-	}
-	return 0
-}
-
-func (x *FenceRoutingCheckpoint) GetConfigurationRevision() int64 {
-	if x != nil {
-		return x.ConfigurationRevision
-	}
-	return 0
-}
-
-func (x *FenceRoutingCheckpoint) GetInterests() []*FenceRoutingCheckpoint_Interest {
-	if x != nil {
-		return x.Interests
-	}
-	return nil
-}
-
 // FenceEvaluation is keyed by the origin, fence and trackable. Candidates for
 // one asset are produced in estimate sequence, including departed coverage.
 type FenceEvaluation struct {
@@ -905,7 +735,7 @@ type FenceEvaluation struct {
 
 func (x *FenceEvaluation) Reset() {
 	*x = FenceEvaluation{}
-	mi := &file_observation_v1_proto_msgTypes[6]
+	mi := &file_observation_v1_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -917,7 +747,7 @@ func (x *FenceEvaluation) String() string {
 func (*FenceEvaluation) ProtoMessage() {}
 
 func (x *FenceEvaluation) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[6]
+	mi := &file_observation_v1_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -930,7 +760,7 @@ func (x *FenceEvaluation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FenceEvaluation.ProtoReflect.Descriptor instead.
 func (*FenceEvaluation) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{6}
+	return file_observation_v1_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *FenceEvaluation) GetSchemaVersion() uint32 {
@@ -1088,7 +918,7 @@ type FenceMembershipCheckpoint struct {
 
 func (x *FenceMembershipCheckpoint) Reset() {
 	*x = FenceMembershipCheckpoint{}
-	mi := &file_observation_v1_proto_msgTypes[7]
+	mi := &file_observation_v1_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1100,7 +930,7 @@ func (x *FenceMembershipCheckpoint) String() string {
 func (*FenceMembershipCheckpoint) ProtoMessage() {}
 
 func (x *FenceMembershipCheckpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[7]
+	mi := &file_observation_v1_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1113,7 +943,7 @@ func (x *FenceMembershipCheckpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FenceMembershipCheckpoint.ProtoReflect.Descriptor instead.
 func (*FenceMembershipCheckpoint) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{7}
+	return file_observation_v1_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *FenceMembershipCheckpoint) GetObservation() *FenceEvaluation {
@@ -1174,7 +1004,7 @@ type FenceTransition struct {
 
 func (x *FenceTransition) Reset() {
 	*x = FenceTransition{}
-	mi := &file_observation_v1_proto_msgTypes[8]
+	mi := &file_observation_v1_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1186,7 +1016,7 @@ func (x *FenceTransition) String() string {
 func (*FenceTransition) ProtoMessage() {}
 
 func (x *FenceTransition) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[8]
+	mi := &file_observation_v1_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1199,7 +1029,7 @@ func (x *FenceTransition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FenceTransition.ProtoReflect.Descriptor instead.
 func (*FenceTransition) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{8}
+	return file_observation_v1_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *FenceTransition) GetSchemaVersion() uint32 {
@@ -1264,7 +1094,7 @@ type FenceMembershipFrontier struct {
 
 func (x *FenceMembershipFrontier) Reset() {
 	*x = FenceMembershipFrontier{}
-	mi := &file_observation_v1_proto_msgTypes[9]
+	mi := &file_observation_v1_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1276,7 +1106,7 @@ func (x *FenceMembershipFrontier) String() string {
 func (*FenceMembershipFrontier) ProtoMessage() {}
 
 func (x *FenceMembershipFrontier) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[9]
+	mi := &file_observation_v1_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1289,7 +1119,7 @@ func (x *FenceMembershipFrontier) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FenceMembershipFrontier.ProtoReflect.Descriptor instead.
 func (*FenceMembershipFrontier) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{9}
+	return file_observation_v1_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *FenceMembershipFrontier) GetInputTopicId() []byte {
@@ -1320,120 +1150,6 @@ func (x *FenceMembershipFrontier) GetTopologyVersion() uint32 {
 	return 0
 }
 
-// CollisionCell is a fixed Earth-centered metric cube.
-type CollisionCell struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	X             int32                  `protobuf:"zigzag32,1,opt,name=x,proto3" json:"x,omitempty"`
-	Y             int32                  `protobuf:"zigzag32,2,opt,name=y,proto3" json:"y,omitempty"`
-	Z             int32                  `protobuf:"zigzag32,3,opt,name=z,proto3" json:"z,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CollisionCell) Reset() {
-	*x = CollisionCell{}
-	mi := &file_observation_v1_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CollisionCell) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CollisionCell) ProtoMessage() {}
-
-func (x *CollisionCell) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CollisionCell.ProtoReflect.Descriptor instead.
-func (*CollisionCell) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{10}
-}
-
-func (x *CollisionCell) GetX() int32 {
-	if x != nil {
-		return x.X
-	}
-	return 0
-}
-
-func (x *CollisionCell) GetY() int32 {
-	if x != nil {
-		return x.Y
-	}
-	return 0
-}
-
-func (x *CollisionCell) GetZ() int32 {
-	if x != nil {
-		return x.Z
-	}
-	return 0
-}
-
-// CollisionRoutingCheckpoint tracks the asset's replicated cells.
-type CollisionRoutingCheckpoint struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	ProcessedAtUnixNano int64                  `protobuf:"varint,1,opt,name=processed_at_unix_nano,json=processedAtUnixNano,proto3" json:"processed_at_unix_nano,omitempty"`
-	Cells               []*CollisionCell       `protobuf:"bytes,2,rep,name=cells,proto3" json:"cells,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
-}
-
-func (x *CollisionRoutingCheckpoint) Reset() {
-	*x = CollisionRoutingCheckpoint{}
-	mi := &file_observation_v1_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CollisionRoutingCheckpoint) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CollisionRoutingCheckpoint) ProtoMessage() {}
-
-func (x *CollisionRoutingCheckpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CollisionRoutingCheckpoint.ProtoReflect.Descriptor instead.
-func (*CollisionRoutingCheckpoint) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *CollisionRoutingCheckpoint) GetProcessedAtUnixNano() int64 {
-	if x != nil {
-		return x.ProcessedAtUnixNano
-	}
-	return 0
-}
-
-func (x *CollisionRoutingCheckpoint) GetCells() []*CollisionCell {
-	if x != nil {
-		return x.Cells
-	}
-	return nil
-}
-
 // CollisionSample carries a versioned estimate and the overrides used for contact.
 type CollisionSample struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
@@ -1459,7 +1175,7 @@ type CollisionSample struct {
 
 func (x *CollisionSample) Reset() {
 	*x = CollisionSample{}
-	mi := &file_observation_v1_proto_msgTypes[12]
+	mi := &file_observation_v1_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1471,7 +1187,7 @@ func (x *CollisionSample) String() string {
 func (*CollisionSample) ProtoMessage() {}
 
 func (x *CollisionSample) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[12]
+	mi := &file_observation_v1_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1484,7 +1200,7 @@ func (x *CollisionSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CollisionSample.ProtoReflect.Descriptor instead.
 func (*CollisionSample) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{12}
+	return file_observation_v1_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *CollisionSample) GetEstimateId() []byte {
@@ -1599,99 +1315,12 @@ func (x *CollisionSample) GetGeometryJson() []byte {
 	return nil
 }
 
-// CollisionCellInput updates one owned cell, including previously covered cells.
-type CollisionCellInput struct {
-	state           protoimpl.MessageState    `protogen:"open.v1"`
-	SchemaVersion   uint32                    `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
-	TopologyVersion uint32                    `protobuf:"varint,2,opt,name=topology_version,json=topologyVersion,proto3" json:"topology_version,omitempty"`
-	EventId         []byte                    `protobuf:"bytes,3,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	Cell            *CollisionCell            `protobuf:"bytes,4,opt,name=cell,proto3" json:"cell,omitempty"`
-	Sample          *CollisionSample          `protobuf:"bytes,5,opt,name=sample,proto3" json:"sample,omitempty"`
-	Action          CollisionCellInput_Action `protobuf:"varint,6,opt,name=action,proto3,enum=locationhub.stream.v1.CollisionCellInput_Action" json:"action,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *CollisionCellInput) Reset() {
-	*x = CollisionCellInput{}
-	mi := &file_observation_v1_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CollisionCellInput) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CollisionCellInput) ProtoMessage() {}
-
-func (x *CollisionCellInput) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CollisionCellInput.ProtoReflect.Descriptor instead.
-func (*CollisionCellInput) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *CollisionCellInput) GetSchemaVersion() uint32 {
-	if x != nil {
-		return x.SchemaVersion
-	}
-	return 0
-}
-
-func (x *CollisionCellInput) GetTopologyVersion() uint32 {
-	if x != nil {
-		return x.TopologyVersion
-	}
-	return 0
-}
-
-func (x *CollisionCellInput) GetEventId() []byte {
-	if x != nil {
-		return x.EventId
-	}
-	return nil
-}
-
-func (x *CollisionCellInput) GetCell() *CollisionCell {
-	if x != nil {
-		return x.Cell
-	}
-	return nil
-}
-
-func (x *CollisionCellInput) GetSample() *CollisionSample {
-	if x != nil {
-		return x.Sample
-	}
-	return nil
-}
-
-func (x *CollisionCellInput) GetAction() CollisionCellInput_Action {
-	if x != nil {
-		return x.Action
-	}
-	return CollisionCellInput_ACTION_UNSPECIFIED
-}
-
-// CollisionPairInput carries two asset versions from a shared or departed cell.
-// Pair ownership is independent from either asset's spatial position.
+// CollisionPairInput carries two asset versions for evaluation or a deadline.
 type CollisionPairInput struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	SchemaVersion       uint32                 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
 	TopologyVersion     uint32                 `protobuf:"varint,2,opt,name=topology_version,json=topologyVersion,proto3" json:"topology_version,omitempty"`
 	EventId             []byte                 `protobuf:"bytes,3,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	TriggerCellInputId  []byte                 `protobuf:"bytes,4,opt,name=trigger_cell_input_id,json=triggerCellInputId,proto3" json:"trigger_cell_input_id,omitempty"`
 	Left                *CollisionSample       `protobuf:"bytes,5,opt,name=left,proto3" json:"left,omitempty"`
 	Right               *CollisionSample       `protobuf:"bytes,6,opt,name=right,proto3" json:"right,omitempty"`
 	EvaluatedAtUnixNano int64                  `protobuf:"varint,7,opt,name=evaluated_at_unix_nano,json=evaluatedAtUnixNano,proto3" json:"evaluated_at_unix_nano,omitempty"`
@@ -1704,7 +1333,7 @@ type CollisionPairInput struct {
 
 func (x *CollisionPairInput) Reset() {
 	*x = CollisionPairInput{}
-	mi := &file_observation_v1_proto_msgTypes[14]
+	mi := &file_observation_v1_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1716,7 +1345,7 @@ func (x *CollisionPairInput) String() string {
 func (*CollisionPairInput) ProtoMessage() {}
 
 func (x *CollisionPairInput) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[14]
+	mi := &file_observation_v1_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1729,7 +1358,7 @@ func (x *CollisionPairInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CollisionPairInput.ProtoReflect.Descriptor instead.
 func (*CollisionPairInput) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{14}
+	return file_observation_v1_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CollisionPairInput) GetSchemaVersion() uint32 {
@@ -1749,13 +1378,6 @@ func (x *CollisionPairInput) GetTopologyVersion() uint32 {
 func (x *CollisionPairInput) GetEventId() []byte {
 	if x != nil {
 		return x.EventId
-	}
-	return nil
-}
-
-func (x *CollisionPairInput) GetTriggerCellInputId() []byte {
-	if x != nil {
-		return x.TriggerCellInputId
 	}
 	return nil
 }
@@ -1820,7 +1442,7 @@ type CollisionPairCheckpoint struct {
 
 func (x *CollisionPairCheckpoint) Reset() {
 	*x = CollisionPairCheckpoint{}
-	mi := &file_observation_v1_proto_msgTypes[15]
+	mi := &file_observation_v1_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1832,7 +1454,7 @@ func (x *CollisionPairCheckpoint) String() string {
 func (*CollisionPairCheckpoint) ProtoMessage() {}
 
 func (x *CollisionPairCheckpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[15]
+	mi := &file_observation_v1_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1845,7 +1467,7 @@ func (x *CollisionPairCheckpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CollisionPairCheckpoint.ProtoReflect.Descriptor instead.
 func (*CollisionPairCheckpoint) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{15}
+	return file_observation_v1_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CollisionPairCheckpoint) GetLeft() *CollisionSample {
@@ -1927,7 +1549,7 @@ type CollisionTransition struct {
 
 func (x *CollisionTransition) Reset() {
 	*x = CollisionTransition{}
-	mi := &file_observation_v1_proto_msgTypes[16]
+	mi := &file_observation_v1_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1939,7 +1561,7 @@ func (x *CollisionTransition) String() string {
 func (*CollisionTransition) ProtoMessage() {}
 
 func (x *CollisionTransition) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[16]
+	mi := &file_observation_v1_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1952,7 +1574,7 @@ func (x *CollisionTransition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CollisionTransition.ProtoReflect.Descriptor instead.
 func (*CollisionTransition) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{16}
+	return file_observation_v1_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CollisionTransition) GetSchemaVersion() uint32 {
@@ -2017,7 +1639,7 @@ type CollisionPairFrontier struct {
 
 func (x *CollisionPairFrontier) Reset() {
 	*x = CollisionPairFrontier{}
-	mi := &file_observation_v1_proto_msgTypes[17]
+	mi := &file_observation_v1_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2029,7 +1651,7 @@ func (x *CollisionPairFrontier) String() string {
 func (*CollisionPairFrontier) ProtoMessage() {}
 
 func (x *CollisionPairFrontier) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[17]
+	mi := &file_observation_v1_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2042,7 +1664,7 @@ func (x *CollisionPairFrontier) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CollisionPairFrontier.ProtoReflect.Descriptor instead.
 func (*CollisionPairFrontier) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{17}
+	return file_observation_v1_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CollisionPairFrontier) GetInputTopicId() []byte {
@@ -2073,83 +1695,6 @@ func (x *CollisionPairFrontier) GetTopologyVersion() uint32 {
 	return 0
 }
 
-// CollisionCellFrontier binds cell checkpoints to a fixed topic topology.
-type CollisionCellFrontier struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	InputTopicId    []byte                 `protobuf:"bytes,1,opt,name=input_topic_id,json=inputTopicId,proto3" json:"input_topic_id,omitempty"`
-	NextOffset      int64                  `protobuf:"varint,2,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
-	PairTopicId     []byte                 `protobuf:"bytes,3,opt,name=pair_topic_id,json=pairTopicId,proto3" json:"pair_topic_id,omitempty"`
-	PairPartitions  int32                  `protobuf:"varint,4,opt,name=pair_partitions,json=pairPartitions,proto3" json:"pair_partitions,omitempty"`
-	TopologyVersion uint32                 `protobuf:"varint,5,opt,name=topology_version,json=topologyVersion,proto3" json:"topology_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *CollisionCellFrontier) Reset() {
-	*x = CollisionCellFrontier{}
-	mi := &file_observation_v1_proto_msgTypes[18]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CollisionCellFrontier) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CollisionCellFrontier) ProtoMessage() {}
-
-func (x *CollisionCellFrontier) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[18]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CollisionCellFrontier.ProtoReflect.Descriptor instead.
-func (*CollisionCellFrontier) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{18}
-}
-
-func (x *CollisionCellFrontier) GetInputTopicId() []byte {
-	if x != nil {
-		return x.InputTopicId
-	}
-	return nil
-}
-
-func (x *CollisionCellFrontier) GetNextOffset() int64 {
-	if x != nil {
-		return x.NextOffset
-	}
-	return 0
-}
-
-func (x *CollisionCellFrontier) GetPairTopicId() []byte {
-	if x != nil {
-		return x.PairTopicId
-	}
-	return nil
-}
-
-func (x *CollisionCellFrontier) GetPairPartitions() int32 {
-	if x != nil {
-		return x.PairPartitions
-	}
-	return 0
-}
-
-func (x *CollisionCellFrontier) GetTopologyVersion() uint32 {
-	if x != nil {
-		return x.TopologyVersion
-	}
-	return 0
-}
-
 // ConfigurationRevision represents one committed single-hub database
 // transaction. A snapshot at this revision already includes these changes.
 type ConfigurationRevision struct {
@@ -2165,7 +1710,7 @@ type ConfigurationRevision struct {
 
 func (x *ConfigurationRevision) Reset() {
 	*x = ConfigurationRevision{}
-	mi := &file_observation_v1_proto_msgTypes[19]
+	mi := &file_observation_v1_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2177,7 +1722,7 @@ func (x *ConfigurationRevision) String() string {
 func (*ConfigurationRevision) ProtoMessage() {}
 
 func (x *ConfigurationRevision) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[19]
+	mi := &file_observation_v1_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2190,7 +1735,7 @@ func (x *ConfigurationRevision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigurationRevision.ProtoReflect.Descriptor instead.
 func (*ConfigurationRevision) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{19}
+	return file_observation_v1_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ConfigurationRevision) GetSchemaVersion() uint32 {
@@ -2245,7 +1790,7 @@ type ConfigurationRevisionPart struct {
 
 func (x *ConfigurationRevisionPart) Reset() {
 	*x = ConfigurationRevisionPart{}
-	mi := &file_observation_v1_proto_msgTypes[20]
+	mi := &file_observation_v1_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2257,7 +1802,7 @@ func (x *ConfigurationRevisionPart) String() string {
 func (*ConfigurationRevisionPart) ProtoMessage() {}
 
 func (x *ConfigurationRevisionPart) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[20]
+	mi := &file_observation_v1_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2270,7 +1815,7 @@ func (x *ConfigurationRevisionPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigurationRevisionPart.ProtoReflect.Descriptor instead.
 func (*ConfigurationRevisionPart) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{20}
+	return file_observation_v1_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ConfigurationRevisionPart) GetSchemaVersion() uint32 {
@@ -2335,7 +1880,7 @@ type EstimateCheckpoint_Axis struct {
 
 func (x *EstimateCheckpoint_Axis) Reset() {
 	*x = EstimateCheckpoint_Axis{}
-	mi := &file_observation_v1_proto_msgTypes[21]
+	mi := &file_observation_v1_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2347,7 +1892,7 @@ func (x *EstimateCheckpoint_Axis) String() string {
 func (*EstimateCheckpoint_Axis) ProtoMessage() {}
 
 func (x *EstimateCheckpoint_Axis) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[21]
+	mi := &file_observation_v1_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2398,58 +1943,6 @@ func (x *EstimateCheckpoint_Axis) GetVelocityVariance() float64 {
 	return 0
 }
 
-type FenceRoutingCheckpoint_Interest struct {
-	state                      protoimpl.MessageState `protogen:"open.v1"`
-	FenceId                    string                 `protobuf:"bytes,1,opt,name=fence_id,json=fenceId,proto3" json:"fence_id,omitempty"`
-	CertainlyExpiredAtUnixNano *int64                 `protobuf:"varint,2,opt,name=certainly_expired_at_unix_nano,json=certainlyExpiredAtUnixNano,proto3,oneof" json:"certainly_expired_at_unix_nano,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
-}
-
-func (x *FenceRoutingCheckpoint_Interest) Reset() {
-	*x = FenceRoutingCheckpoint_Interest{}
-	mi := &file_observation_v1_proto_msgTypes[22]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *FenceRoutingCheckpoint_Interest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*FenceRoutingCheckpoint_Interest) ProtoMessage() {}
-
-func (x *FenceRoutingCheckpoint_Interest) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[22]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use FenceRoutingCheckpoint_Interest.ProtoReflect.Descriptor instead.
-func (*FenceRoutingCheckpoint_Interest) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{5, 0}
-}
-
-func (x *FenceRoutingCheckpoint_Interest) GetFenceId() string {
-	if x != nil {
-		return x.FenceId
-	}
-	return ""
-}
-
-func (x *FenceRoutingCheckpoint_Interest) GetCertainlyExpiredAtUnixNano() int64 {
-	if x != nil && x.CertainlyExpiredAtUnixNano != nil {
-		return *x.CertainlyExpiredAtUnixNano
-	}
-	return 0
-}
-
 type ConfigurationRevision_Change struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ResourceKind  string                 `protobuf:"bytes,1,opt,name=resource_kind,json=resourceKind,proto3" json:"resource_kind,omitempty"`
@@ -2462,7 +1955,7 @@ type ConfigurationRevision_Change struct {
 
 func (x *ConfigurationRevision_Change) Reset() {
 	*x = ConfigurationRevision_Change{}
-	mi := &file_observation_v1_proto_msgTypes[23]
+	mi := &file_observation_v1_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2474,7 +1967,7 @@ func (x *ConfigurationRevision_Change) String() string {
 func (*ConfigurationRevision_Change) ProtoMessage() {}
 
 func (x *ConfigurationRevision_Change) ProtoReflect() protoreflect.Message {
-	mi := &file_observation_v1_proto_msgTypes[23]
+	mi := &file_observation_v1_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2487,7 +1980,7 @@ func (x *ConfigurationRevision_Change) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigurationRevision_Change.ProtoReflect.Descriptor instead.
 func (*ConfigurationRevision_Change) Descriptor() ([]byte, []int) {
-	return file_observation_v1_proto_rawDescGZIP(), []int{19, 0}
+	return file_observation_v1_proto_rawDescGZIP(), []int{14, 0}
 }
 
 func (x *ConfigurationRevision_Change) GetResourceKind() string {
@@ -2565,7 +2058,7 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\ffilter_reset\x18\v \x01(\bR\vfilterReset\x12:\n" +
 	"\x16configuration_revision\x18\f \x01(\x03H\x00R\x15configurationRevision\x88\x01\x01\x123\n" +
 	"\x16trigger_asset_input_id\x18\r \x01(\fR\x13triggerAssetInputIdB\x19\n" +
-	"\x17_configuration_revision\"\x93\x06\n" +
+	"\x17_configuration_revision\"\xeb\x04\n" +
 	"\x12EstimateCheckpoint\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x121\n" +
@@ -2577,10 +2070,7 @@ const file_observation_v1_proto_rawDesc = "" +
 	"candidates\x18\a \x03(\v2!.locationhub.stream.v1.AssetInputR\n" +
 	"candidates\x12*\n" +
 	"\x11selected_input_id\x18\b \x01(\fR\x0fselectedInputId\x123\n" +
-	"\x16evaluated_at_unix_nano\x18\t \x01(\x03R\x13evaluatedAtUnixNano\x12R\n" +
-	"\rfence_routing\x18\n" +
-	" \x01(\v2-.locationhub.stream.v1.FenceRoutingCheckpointR\ffenceRouting\x12^\n" +
-	"\x11collision_routing\x18\v \x01(\v21.locationhub.stream.v1.CollisionRoutingCheckpointR\x10collisionRouting\x1a\xb8\x01\n" +
+	"\x16evaluated_at_unix_nano\x18\t \x01(\x03R\x13evaluatedAtUnixNano\x1a\xb8\x01\n" +
 	"\x04Axis\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x01R\bposition\x12\x1a\n" +
 	"\bvelocity\x18\x02 \x01(\x01R\bvelocity\x12+\n" +
@@ -2588,26 +2078,15 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\n" +
 	"covariance\x18\x04 \x01(\x01R\n" +
 	"covariance\x12+\n" +
-	"\x11velocity_variance\x18\x05 \x01(\x01R\x10velocityVariance\"\xc1\x03\n" +
+	"\x11velocity_variance\x18\x05 \x01(\x01R\x10velocityVarianceJ\x04\b\n" +
+	"\x10\vJ\x04\b\v\x10\f\"\xc8\x01\n" +
 	"\x11EstimatorFrontier\x12$\n" +
 	"\x0einput_topic_id\x18\x01 \x01(\fR\finputTopicId\x12\x1f\n" +
 	"\vnext_offset\x18\x02 \x01(\x03R\n" +
 	"nextOffset\x12/\n" +
 	"\x13configuration_aware\x18\x03 \x01(\bR\x12configurationAware\x125\n" +
-	"\x16configuration_revision\x18\x04 \x01(\x03R\x15configurationRevision\x12#\n" +
-	"\rfence_routing\x18\x05 \x01(\bR\ffenceRouting\x12/\n" +
-	"\x14fence_input_topic_id\x18\x06 \x01(\fR\x11fenceInputTopicId\x124\n" +
-	"\x16fence_input_partitions\x18\a \x01(\x05R\x14fenceInputPartitions\x125\n" +
-	"\x17collision_cell_topic_id\x18\b \x01(\fR\x14collisionCellTopicId\x12:\n" +
-	"\x19collision_cell_partitions\x18\t \x01(\x05R\x17collisionCellPartitions\"\xee\x02\n" +
-	"\x16FenceRoutingCheckpoint\x123\n" +
-	"\x16processed_at_unix_nano\x18\x01 \x01(\x03R\x13processedAtUnixNano\x125\n" +
-	"\x16configuration_revision\x18\x02 \x01(\x03R\x15configurationRevision\x12T\n" +
-	"\tinterests\x18\x03 \x03(\v26.locationhub.stream.v1.FenceRoutingCheckpoint.InterestR\tinterests\x1a\x91\x01\n" +
-	"\bInterest\x12\x19\n" +
-	"\bfence_id\x18\x01 \x01(\tR\afenceId\x12G\n" +
-	"\x1ecertainly_expired_at_unix_nano\x18\x02 \x01(\x03H\x00R\x1acertainlyExpiredAtUnixNano\x88\x01\x01B!\n" +
-	"\x1f_certainly_expired_at_unix_nano\"\xe1\a\n" +
+	"\x16configuration_revision\x18\x04 \x01(\x03R\x15configurationRevisionJ\x04\b\x05\x10\n" +
+	"\"\xe1\a\n" +
 	"\x0fFenceEvaluation\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12\x1f\n" +
@@ -2663,14 +2142,7 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\vnext_offset\x18\x02 \x01(\x03R\n" +
 	"nextOffset\x12.\n" +
 	"\x13transition_topic_id\x18\x03 \x01(\fR\x11transitionTopicId\x12)\n" +
-	"\x10topology_version\x18\x04 \x01(\rR\x0ftopologyVersion\"9\n" +
-	"\rCollisionCell\x12\f\n" +
-	"\x01x\x18\x01 \x01(\x11R\x01x\x12\f\n" +
-	"\x01y\x18\x02 \x01(\x11R\x01y\x12\f\n" +
-	"\x01z\x18\x03 \x01(\x11R\x01z\"\x8d\x01\n" +
-	"\x1aCollisionRoutingCheckpoint\x123\n" +
-	"\x16processed_at_unix_nano\x18\x01 \x01(\x03R\x13processedAtUnixNano\x12:\n" +
-	"\x05cells\x18\x02 \x03(\v2$.locationhub.stream.v1.CollisionCellR\x05cells\"\xb9\x05\n" +
+	"\x10topology_version\x18\x04 \x01(\rR\x0ftopologyVersion\"\xb9\x05\n" +
 	"\x0fCollisionSample\x12\x1f\n" +
 	"\vestimate_id\x18\x01 \x01(\fR\n" +
 	"estimateId\x12\"\n" +
@@ -2691,31 +2163,18 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\x10exit_delay_nanos\x18\x0e \x01(\x03R\x0eexitDelayNanos\x12\x1a\n" +
 	"\beligible\x18\x0f \x01(\bR\beligible\x12#\n" +
 	"\rgeometry_json\x18\x10 \x01(\fR\fgeometryJsonB\x13\n" +
-	"\x11_extrusion_meters\"\xa2\x03\n" +
-	"\x12CollisionCellInput\x12%\n" +
-	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12)\n" +
-	"\x10topology_version\x18\x02 \x01(\rR\x0ftopologyVersion\x12\x19\n" +
-	"\bevent_id\x18\x03 \x01(\fR\aeventId\x128\n" +
-	"\x04cell\x18\x04 \x01(\v2$.locationhub.stream.v1.CollisionCellR\x04cell\x12>\n" +
-	"\x06sample\x18\x05 \x01(\v2&.locationhub.stream.v1.CollisionSampleR\x06sample\x12H\n" +
-	"\x06action\x18\x06 \x01(\x0e20.locationhub.stream.v1.CollisionCellInput.ActionR\x06action\"[\n" +
-	"\x06Action\x12\x16\n" +
-	"\x12ACTION_UNSPECIFIED\x10\x00\x12\x11\n" +
-	"\rACTION_UPSERT\x10\x01\x12\x13\n" +
-	"\x0fACTION_WITHDRAW\x10\x02\x12\x11\n" +
-	"\rACTION_EXPIRE\x10\x03\"\xf9\x03\n" +
+	"\x11_extrusion_meters\"\xcc\x03\n" +
 	"\x12CollisionPairInput\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12)\n" +
 	"\x10topology_version\x18\x02 \x01(\rR\x0ftopologyVersion\x12\x19\n" +
-	"\bevent_id\x18\x03 \x01(\fR\aeventId\x121\n" +
-	"\x15trigger_cell_input_id\x18\x04 \x01(\fR\x12triggerCellInputId\x12:\n" +
+	"\bevent_id\x18\x03 \x01(\fR\aeventId\x12:\n" +
 	"\x04left\x18\x05 \x01(\v2&.locationhub.stream.v1.CollisionSampleR\x04left\x12<\n" +
 	"\x05right\x18\x06 \x01(\v2&.locationhub.stream.v1.CollisionSampleR\x05right\x123\n" +
 	"\x16evaluated_at_unix_nano\x18\a \x01(\x03R\x13evaluatedAtUnixNano\x120\n" +
 	"\x14updated_trackable_id\x18\b \x01(\tR\x12updatedTrackableId\x12/\n" +
 	"\x13deadline_generation\x18\t \x01(\fR\x12deadlineGeneration\x121\n" +
 	"\x15deadline_at_unix_nano\x18\n" +
-	" \x01(\x03R\x12deadlineAtUnixNano\"\x84\x04\n" +
+	" \x01(\x03R\x12deadlineAtUnixNanoJ\x04\b\x04\x10\x05\"\x84\x04\n" +
 	"\x17CollisionPairCheckpoint\x12:\n" +
 	"\x04left\x18\x01 \x01(\v2&.locationhub.stream.v1.CollisionSampleR\x04left\x12<\n" +
 	"\x05right\x18\x02 \x01(\v2&.locationhub.stream.v1.CollisionSampleR\x05right\x123\n" +
@@ -2739,14 +2198,7 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\vnext_offset\x18\x02 \x01(\x03R\n" +
 	"nextOffset\x12.\n" +
 	"\x13transition_topic_id\x18\x03 \x01(\fR\x11transitionTopicId\x12)\n" +
-	"\x10topology_version\x18\x04 \x01(\rR\x0ftopologyVersion\"\xd6\x01\n" +
-	"\x15CollisionCellFrontier\x12$\n" +
-	"\x0einput_topic_id\x18\x01 \x01(\fR\finputTopicId\x12\x1f\n" +
-	"\vnext_offset\x18\x02 \x01(\x03R\n" +
-	"nextOffset\x12\"\n" +
-	"\rpair_topic_id\x18\x03 \x01(\fR\vpairTopicId\x12'\n" +
-	"\x0fpair_partitions\x18\x04 \x01(\x05R\x0epairPartitions\x12)\n" +
-	"\x10topology_version\x18\x05 \x01(\rR\x0ftopologyVersion\"\x96\x03\n" +
+	"\x10topology_version\x18\x04 \x01(\rR\x0ftopologyVersion\"\x96\x03\n" +
 	"\x15ConfigurationRevision\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\"\n" +
 	"\rorigin_hub_id\x18\x02 \x01(\tR\voriginHubId\x12\x1a\n" +
@@ -2781,66 +2233,52 @@ func file_observation_v1_proto_rawDescGZIP() []byte {
 	return file_observation_v1_proto_rawDescData
 }
 
-var file_observation_v1_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_observation_v1_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_observation_v1_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_observation_v1_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_observation_v1_proto_goTypes = []any{
-	(Observation_Kind)(0),                   // 0: locationhub.stream.v1.Observation.Kind
-	(FenceEvaluation_Action)(0),             // 1: locationhub.stream.v1.FenceEvaluation.Action
-	(FenceTransition_Kind)(0),               // 2: locationhub.stream.v1.FenceTransition.Kind
-	(CollisionCellInput_Action)(0),          // 3: locationhub.stream.v1.CollisionCellInput.Action
-	(*Observation)(nil),                     // 4: locationhub.stream.v1.Observation
-	(*AssetInput)(nil),                      // 5: locationhub.stream.v1.AssetInput
-	(*MotionEstimate)(nil),                  // 6: locationhub.stream.v1.MotionEstimate
-	(*EstimateCheckpoint)(nil),              // 7: locationhub.stream.v1.EstimateCheckpoint
-	(*EstimatorFrontier)(nil),               // 8: locationhub.stream.v1.EstimatorFrontier
-	(*FenceRoutingCheckpoint)(nil),          // 9: locationhub.stream.v1.FenceRoutingCheckpoint
-	(*FenceEvaluation)(nil),                 // 10: locationhub.stream.v1.FenceEvaluation
-	(*FenceMembershipCheckpoint)(nil),       // 11: locationhub.stream.v1.FenceMembershipCheckpoint
-	(*FenceTransition)(nil),                 // 12: locationhub.stream.v1.FenceTransition
-	(*FenceMembershipFrontier)(nil),         // 13: locationhub.stream.v1.FenceMembershipFrontier
-	(*CollisionCell)(nil),                   // 14: locationhub.stream.v1.CollisionCell
-	(*CollisionRoutingCheckpoint)(nil),      // 15: locationhub.stream.v1.CollisionRoutingCheckpoint
-	(*CollisionSample)(nil),                 // 16: locationhub.stream.v1.CollisionSample
-	(*CollisionCellInput)(nil),              // 17: locationhub.stream.v1.CollisionCellInput
-	(*CollisionPairInput)(nil),              // 18: locationhub.stream.v1.CollisionPairInput
-	(*CollisionPairCheckpoint)(nil),         // 19: locationhub.stream.v1.CollisionPairCheckpoint
-	(*CollisionTransition)(nil),             // 20: locationhub.stream.v1.CollisionTransition
-	(*CollisionPairFrontier)(nil),           // 21: locationhub.stream.v1.CollisionPairFrontier
-	(*CollisionCellFrontier)(nil),           // 22: locationhub.stream.v1.CollisionCellFrontier
-	(*ConfigurationRevision)(nil),           // 23: locationhub.stream.v1.ConfigurationRevision
-	(*ConfigurationRevisionPart)(nil),       // 24: locationhub.stream.v1.ConfigurationRevisionPart
-	(*EstimateCheckpoint_Axis)(nil),         // 25: locationhub.stream.v1.EstimateCheckpoint.Axis
-	(*FenceRoutingCheckpoint_Interest)(nil), // 26: locationhub.stream.v1.FenceRoutingCheckpoint.Interest
-	(*ConfigurationRevision_Change)(nil),    // 27: locationhub.stream.v1.ConfigurationRevision.Change
+	(Observation_Kind)(0),                // 0: locationhub.stream.v1.Observation.Kind
+	(FenceEvaluation_Action)(0),          // 1: locationhub.stream.v1.FenceEvaluation.Action
+	(FenceTransition_Kind)(0),            // 2: locationhub.stream.v1.FenceTransition.Kind
+	(*Observation)(nil),                  // 3: locationhub.stream.v1.Observation
+	(*AssetInput)(nil),                   // 4: locationhub.stream.v1.AssetInput
+	(*MotionEstimate)(nil),               // 5: locationhub.stream.v1.MotionEstimate
+	(*EstimateCheckpoint)(nil),           // 6: locationhub.stream.v1.EstimateCheckpoint
+	(*EstimatorFrontier)(nil),            // 7: locationhub.stream.v1.EstimatorFrontier
+	(*FenceEvaluation)(nil),              // 8: locationhub.stream.v1.FenceEvaluation
+	(*FenceMembershipCheckpoint)(nil),    // 9: locationhub.stream.v1.FenceMembershipCheckpoint
+	(*FenceTransition)(nil),              // 10: locationhub.stream.v1.FenceTransition
+	(*FenceMembershipFrontier)(nil),      // 11: locationhub.stream.v1.FenceMembershipFrontier
+	(*CollisionSample)(nil),              // 12: locationhub.stream.v1.CollisionSample
+	(*CollisionPairInput)(nil),           // 13: locationhub.stream.v1.CollisionPairInput
+	(*CollisionPairCheckpoint)(nil),      // 14: locationhub.stream.v1.CollisionPairCheckpoint
+	(*CollisionTransition)(nil),          // 15: locationhub.stream.v1.CollisionTransition
+	(*CollisionPairFrontier)(nil),        // 16: locationhub.stream.v1.CollisionPairFrontier
+	(*ConfigurationRevision)(nil),        // 17: locationhub.stream.v1.ConfigurationRevision
+	(*ConfigurationRevisionPart)(nil),    // 18: locationhub.stream.v1.ConfigurationRevisionPart
+	(*EstimateCheckpoint_Axis)(nil),      // 19: locationhub.stream.v1.EstimateCheckpoint.Axis
+	(*ConfigurationRevision_Change)(nil), // 20: locationhub.stream.v1.ConfigurationRevision.Change
 }
 var file_observation_v1_proto_depIdxs = []int32{
 	0,  // 0: locationhub.stream.v1.Observation.kind:type_name -> locationhub.stream.v1.Observation.Kind
-	4,  // 1: locationhub.stream.v1.AssetInput.observation:type_name -> locationhub.stream.v1.Observation
-	25, // 2: locationhub.stream.v1.EstimateCheckpoint.axes:type_name -> locationhub.stream.v1.EstimateCheckpoint.Axis
-	5,  // 3: locationhub.stream.v1.EstimateCheckpoint.candidates:type_name -> locationhub.stream.v1.AssetInput
-	9,  // 4: locationhub.stream.v1.EstimateCheckpoint.fence_routing:type_name -> locationhub.stream.v1.FenceRoutingCheckpoint
-	15, // 5: locationhub.stream.v1.EstimateCheckpoint.collision_routing:type_name -> locationhub.stream.v1.CollisionRoutingCheckpoint
-	26, // 6: locationhub.stream.v1.FenceRoutingCheckpoint.interests:type_name -> locationhub.stream.v1.FenceRoutingCheckpoint.Interest
-	1,  // 7: locationhub.stream.v1.FenceEvaluation.action:type_name -> locationhub.stream.v1.FenceEvaluation.Action
-	10, // 8: locationhub.stream.v1.FenceMembershipCheckpoint.observation:type_name -> locationhub.stream.v1.FenceEvaluation
-	2,  // 9: locationhub.stream.v1.FenceTransition.kind:type_name -> locationhub.stream.v1.FenceTransition.Kind
-	10, // 10: locationhub.stream.v1.FenceTransition.observation:type_name -> locationhub.stream.v1.FenceEvaluation
-	14, // 11: locationhub.stream.v1.CollisionRoutingCheckpoint.cells:type_name -> locationhub.stream.v1.CollisionCell
-	14, // 12: locationhub.stream.v1.CollisionCellInput.cell:type_name -> locationhub.stream.v1.CollisionCell
-	16, // 13: locationhub.stream.v1.CollisionCellInput.sample:type_name -> locationhub.stream.v1.CollisionSample
-	3,  // 14: locationhub.stream.v1.CollisionCellInput.action:type_name -> locationhub.stream.v1.CollisionCellInput.Action
-	16, // 15: locationhub.stream.v1.CollisionPairInput.left:type_name -> locationhub.stream.v1.CollisionSample
-	16, // 16: locationhub.stream.v1.CollisionPairInput.right:type_name -> locationhub.stream.v1.CollisionSample
-	16, // 17: locationhub.stream.v1.CollisionPairCheckpoint.left:type_name -> locationhub.stream.v1.CollisionSample
-	16, // 18: locationhub.stream.v1.CollisionPairCheckpoint.right:type_name -> locationhub.stream.v1.CollisionSample
-	16, // 19: locationhub.stream.v1.CollisionTransition.left:type_name -> locationhub.stream.v1.CollisionSample
-	16, // 20: locationhub.stream.v1.CollisionTransition.right:type_name -> locationhub.stream.v1.CollisionSample
-	27, // 21: locationhub.stream.v1.ConfigurationRevision.changes:type_name -> locationhub.stream.v1.ConfigurationRevision.Change
-	22, // [22:22] is the sub-list for method output_type
-	22, // [22:22] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	3,  // 1: locationhub.stream.v1.AssetInput.observation:type_name -> locationhub.stream.v1.Observation
+	19, // 2: locationhub.stream.v1.EstimateCheckpoint.axes:type_name -> locationhub.stream.v1.EstimateCheckpoint.Axis
+	4,  // 3: locationhub.stream.v1.EstimateCheckpoint.candidates:type_name -> locationhub.stream.v1.AssetInput
+	1,  // 4: locationhub.stream.v1.FenceEvaluation.action:type_name -> locationhub.stream.v1.FenceEvaluation.Action
+	8,  // 5: locationhub.stream.v1.FenceMembershipCheckpoint.observation:type_name -> locationhub.stream.v1.FenceEvaluation
+	2,  // 6: locationhub.stream.v1.FenceTransition.kind:type_name -> locationhub.stream.v1.FenceTransition.Kind
+	8,  // 7: locationhub.stream.v1.FenceTransition.observation:type_name -> locationhub.stream.v1.FenceEvaluation
+	12, // 8: locationhub.stream.v1.CollisionPairInput.left:type_name -> locationhub.stream.v1.CollisionSample
+	12, // 9: locationhub.stream.v1.CollisionPairInput.right:type_name -> locationhub.stream.v1.CollisionSample
+	12, // 10: locationhub.stream.v1.CollisionPairCheckpoint.left:type_name -> locationhub.stream.v1.CollisionSample
+	12, // 11: locationhub.stream.v1.CollisionPairCheckpoint.right:type_name -> locationhub.stream.v1.CollisionSample
+	12, // 12: locationhub.stream.v1.CollisionTransition.left:type_name -> locationhub.stream.v1.CollisionSample
+	12, // 13: locationhub.stream.v1.CollisionTransition.right:type_name -> locationhub.stream.v1.CollisionSample
+	20, // 14: locationhub.stream.v1.ConfigurationRevision.changes:type_name -> locationhub.stream.v1.ConfigurationRevision.Change
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_observation_v1_proto_init() }
@@ -2850,16 +2288,15 @@ func file_observation_v1_proto_init() {
 	}
 	file_observation_v1_proto_msgTypes[0].OneofWrappers = []any{}
 	file_observation_v1_proto_msgTypes[2].OneofWrappers = []any{}
-	file_observation_v1_proto_msgTypes[6].OneofWrappers = []any{}
-	file_observation_v1_proto_msgTypes[12].OneofWrappers = []any{}
-	file_observation_v1_proto_msgTypes[22].OneofWrappers = []any{}
+	file_observation_v1_proto_msgTypes[5].OneofWrappers = []any{}
+	file_observation_v1_proto_msgTypes[9].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_observation_v1_proto_rawDesc), len(file_observation_v1_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   24,
+			NumEnums:      3,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

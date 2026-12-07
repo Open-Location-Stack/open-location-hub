@@ -36,19 +36,12 @@ The checked-in defaults target the live Grand Dole network:
 
 ## Shared Local Hub
 
-This demo uses the shared local runtime in
-[`local-hub/`](../../local-hub).
-
-Start it with:
-
-```bash
-local-hub/start_demo.sh
-```
+Start the gateway and processors using the [local Kafka setup](../../local-hub/README.md).
 
 Fetch an admin token with:
 
 ```bash
-local-hub/fetch_demo_token.sh
+local-hub/fetch_demo_token.sh .env.example
 ```
 
 ## Required Inputs
@@ -80,11 +73,7 @@ Optional filters and tuning:
 
 ## Setup
 
-1. Start the self-contained local runtime:
-
-```bash
-local-hub/start_demo.sh
-```
+1. Start the [local Kafka setup](../../local-hub/README.md).
 
 2. Copy `.env.example` to `connectors/gtfs/.env.local` and fill in the required
    variables:
@@ -93,7 +82,7 @@ local-hub/start_demo.sh
 cp connectors/gtfs/.env.example connectors/gtfs/.env.local
 ```
 
-3. If the hub runs with auth enabled, fetch a token with `local-hub/fetch_demo_token.sh`
+3. If the hub runs with auth enabled, fetch a token with `local-hub/fetch_demo_token.sh .env.example`
    and set `HUB_TOKEN`.
 4. Sync the Python runtime with `uv`:
 
@@ -225,5 +214,3 @@ uv run --project scripts python scripts/check_fence_alignment.py --env-file conn
   expose enough points for a hull
 - the connector currently polls GTFS-RT over HTTP; it does not yet support
   feed-specific authentication or incremental realtime cursors
-- the demo stack persists Postgres data but keeps Dex state in memory because
-  the repository fixture uses static local users and clients

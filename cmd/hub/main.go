@@ -131,16 +131,14 @@ func runCommand(ctx context.Context, args []string) error {
 	}
 	if len(args) == 1 {
 		switch args[0] {
-		case "asset-router":
-			return runAssetRouter(ctx)
-		case "asset-estimator":
-			return runAssetEstimator(ctx)
-		case "fence-worker":
-			return runFenceWorker(ctx)
-		case "collision-cell-worker":
-			return runCollisionCellWorker(ctx)
-		case "collision-pair-worker":
-			return runCollisionPairWorker(ctx)
+		case "ingress-location-processor":
+			return runIngressLocationProcessor(ctx)
+		case "location-kalman-filter-processor":
+			return runLocationKalmanFilterProcessor(ctx)
+		case "geofence-processor":
+			return runGeofenceProcessor(ctx)
+		case "collision-processor":
+			return runCollisionProcessor(ctx)
 		case "config-relay":
 			return runConfigRelay(ctx)
 		case "db-prepare":
@@ -149,7 +147,7 @@ func runCommand(ctx context.Context, args []string) error {
 			return runDatabaseCheck(ctx)
 		}
 	}
-	return fmt.Errorf("expected no arguments, asset-router, asset-estimator, fence-worker, collision-cell-worker, collision-pair-worker, config-relay, db-prepare or db-check")
+	return fmt.Errorf("expected no arguments, ingress-location-processor, location-kalman-filter-processor, geofence-processor, collision-processor, config-relay, db-prepare or db-check")
 }
 
 func run(ctx context.Context) error {

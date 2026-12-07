@@ -82,10 +82,8 @@ After editing Python requirements, run `uv lock --project <directory>` before
 validation. Use `uv lock --upgrade --project <directory>` for a dependency refresh.
 
 Container builds use Go 1.27.1 and Alpine 3.24 for both build and runtime stages.
-Integration fixtures use PostgreSQL 17.11, Valkey 9.1.2, Mosquitto 2.1.2, Dex
-2.45.1, and Python 3.14.7. PostgreSQL stays on major 17 to preserve compatibility
-with existing local and deployed data directories; a major upgrade needs a
-separate data migration. The deployment collector is pinned to 0.161.0.
+The local Kafka profile uses PostgreSQL 17.11, Kafka 4.3.0, Mosquitto 2.1.2
+and Dex 2.45.1. The repository pins connector Python to 3.14.7.
 The demo monitoring images are declared in
 [`deploy/observability/compose.yaml`](../deploy/observability/compose.yaml).
 Review the dashboard and datasource schema together with Perses upgrades.
@@ -102,30 +100,22 @@ Run integration tests with Docker/Testcontainers:
 just test-int
 ```
 
-For the mixed airport replay workload, use the
-[airport functional profile](../connectors/replay/benchmarks/opensky-germany-2026-04-08/README.md#functional-profile).
-On the Kafka shadow stack, verify the broker offset delta against the replay's
-scheduled location count, in addition to checking legacy OMLOX event delivery.
-When the asset router runs, verify source group lag and count asset records
-with a read-committed consumer. Transaction markers also occupy offsets, so
-end-offset deltas are insufficient for counting asset records.
+The integration suite uses containerized PostgreSQL, Mosquitto and Dex to
+verify migrations, auth, projection, REST ingest and public protocol behavior.
+The tests skip if Docker is unavailable.
 
-For the configuration relay, commit a test transaction that changes multiple
-resources, roll back another change, then commit a second revision. Check
-published outbox rows and read the Kafka topic with `read_committed`.
-Verify revision order, bundle digests, and that each revision contains only
-its committed changes. Use the broker configuration API to check independent
-retention overrides and verify that the estimator checkpoint topic is compacted.
+For a Kafka end-to-end check, run the
+[airport functional profile](../connectors/replay/benchmarks/opensky-germany-2026-04-08/README.md#functional-profile)
+on fresh topics. Verify that the Ingress Location Processor catches up.
+Count committed observations, asset inputs and estimates, then compare fence
+and collision transitions with the WebSocket observer. Transaction markers
+also occupy offsets. Use a `read_committed` consumer to count records.
 
-The suite boots Postgres, Valkey, and Mosquitto containers and performs migration smoke checks.
-If Docker is unavailable, tests should skip.
-The integration harness now retries migration startup briefly so hosted CI runners tolerate transient Postgres readiness and connection-reset races during container boot.
-The Docker-backed integration tests now use unique per-test image references for Dockerfile builds so `t.Parallel()` can run without sharing `latest`-tag image state across tests.
-The shared hub application image is now built once per integration test process and reused across scenarios so full-suite parallel runs do not overwhelm local Docker VMs with redundant identical builds.
-
-The auth end-to-end suite also boots Dex, fetches a bearer token over the token endpoint, and proves that the hub accepts or rejects requests with `401` and `403` as expected.
-The CRS end-to-end suite uses Mosquitto-backed publication checks to verify that local and WGS84 topics carry true derived variants and that unavailable derived topics are suppressed.
-The integration suite now also includes shared-hub scenario coverage for high-traffic paths: concurrent REST location publishers with simultaneous MQTT and WebSocket subscribers, mixed REST and MQTT ingest against one running hub instance, and a ten-object movement scenario that traverses multiple arranged geofences while asserting both trackable-motion updates and fence entry/exit accuracy.
+To exercise the configuration relay, commit one transaction that changes
+multiple resources, roll back another, and commit a second revision.
+Verify both published revisions, bundle digests and committed changes in
+Kafka. Check event retention independently per topic and verify compaction
+on the state topics.
 
 ## Notes
 
@@ -140,47 +130,17 @@ The integration suite now also includes shared-hub scenario coverage for high-tr
 - direct `go test` or `go build` runs should export `PKG_CONFIG="$PWD/tools/bin/pkg-config"` if `pkg-config` is not already available globally.
 - Auth setup, Dex fixtures, and permission examples are documented in [docs/auth.md](../docs/auth.md).
 
-## OMLOX 0.2 alignment checks
+## OMLOX behavior and processor recovery
 
-`just test-unit` runs Go package tests without starting integration containers. The
-locating-rule tests cover the published UWB/GPS priority and age example, typed
-expression validation, out-of-order timestamps, independent provider publication,
-and motion reads with collisions disabled. The complete release gate remains
-`just bootstrap`, `just generate`, and `just check`; a unit-only pass is insufficient.
+`just test-unit` covers locating-rule selection, out-of-order observations,
+projection, MQTT and WebSocket delivery queues and the fence and collision
+state machines. For protocol changes, verify the sibling CLI's HTTP methods,
+query parameters and 204 handling. Record live vendor interoperability
+separately from local replays and adapter tests.
 
-Keep the sibling CLI contract synchronized and test its actual HTTP methods,
-query parameters, and 204 handling. Run the plugfest adapter's Node tests after
-changing normalization or CLI forwarding. Record live DeepHub/ZIGPOS outcomes
-separately from local mocks/replays in the integration compatibility note.
-
-## Fence and collision behavior
-
-Unit coverage exercises all nine table-13/table-14 transitions, infinite and zero
-timeouts, timer replacement/cancellation, and autonomous fence exits. Geometry
-checks cover meter-based geographic radii, polygon holes, boundary tangency, and
-trackable radius expansion of spatial candidates. Collision checks cover first-mover
-ordering, large jumps ending active pairs, every-update continuation events, provider
-overrides, timeout maxima, return-to-intersection cancellation, floor/height separation,
-and retaining active membership independently of observation cache TTL.
-
-Live DeepHub and ZIGPOS hubs are unavailable. Their live interoperability tests are
-explicitly skipped for the 0.2 validation; use adapter tests and available recordings, and
-report those results as local evidence only.
-
-
-The 0.2 regression suite also covers the JSON/OpenAPI contract changes, GCP arrays,
-source-zone mapping, field defaults, requested projection, GeoJSON unions, and
-cross-connection WebSocket subscription IDs. A local MQTT 5 client reads a retained
-RPC announcement from Mosquitto and asserts its remaining expiry is at most 120
-seconds. CLI HTTP tests and the seven plugfest Node tests provide offline adapter
-coverage; they do not connect to vendor hubs.
-
-## Queue and lookup regression coverage
-
-`just test-unit` includes deterministic `testing/synctest` checks for idle event-bus
-flush recovery, MQTT worker and queue bounds, handler cancellation, and copied
-message payloads. Concurrent subscribe/emit/unsubscribe and metadata snapshot
-writes are exercised under `just test-unit -race`. Lookup tests cover multiple
-provider sources, stale observations, expiry, deletion, and changed trackable
-assignments. WebSocket tests assert that unrelated events are filtered before
-projection and matching subscriptions share projection work within a batch.
+For Kafka processor changes, use the functional profile to check recovery
+of active memberships, contacts and deadlines. Include floor and height
+separation, a large jump outside candidate range and sample expiry. Verify
+that restarting a worker preserves committed sequences and emits any pending
+transition once. For collision recovery, use one processor with every input
+partition for the selected site.

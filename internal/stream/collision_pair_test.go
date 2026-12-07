@@ -2,17 +2,21 @@ package stream
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
-	"hash/crc32"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	streampb "github.com/formation-res/open-location-hub/internal/stream/pb"
 	"github.com/google/uuid"
+	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/protobuf/proto"
 )
 
-func TestCollisionPairMergesCellVersionsAndRestoresExit(t *testing.T) {
+func TestCollisionPairMergesSampleVersionsAndRestoresExit(t *testing.T) {
 	t.Parallel()
 	start := time.Unix(1700000000, 0).UTC()
 	leftID := "1c97b198-172a-4154-899a-e3502d24d605"
@@ -28,7 +32,7 @@ func TestCollisionPairMergesCellVersionsAndRestoresExit(t *testing.T) {
 	requireCollisionTransition(t, events, err, gen.Colliding, nextAt, leftID)
 	dupe, events, _, err := evaluateCollisionPair(pairInput(left2, right1, rightID), pair, nextAt)
 	if err != nil || dupe != pair || len(events) != 0 {
-		t.Fatalf("duplicate replica facts changed the state: %v, %v", events, err)
+		t.Fatalf("duplicate samples changed the state: %v, %v", events, err)
 	}
 
 	departureAt := start.Add(2 * time.Second)
@@ -36,21 +40,20 @@ func TestCollisionPairMergesCellVersionsAndRestoresExit(t *testing.T) {
 	pair, events, _, err = evaluateCollisionPair(pairInput(left1, right2, rightID), pair, departureAt)
 	deadline := departureAt.Add(8 * time.Second)
 	if err != nil || len(events) != 0 || pair.left.sample != left2 || pair.right.sample != right2 || !pair.nextDeadline().Equal(deadline) {
-		t.Fatalf("cross-cell update did not merge the latest two samples and start the exit timer: %v, %v", events, err)
+		t.Fatalf("departure did not merge the latest two samples and start the exit timer: %v, %v", events, err)
 	}
 
 	key := collisionPairKey(left2, right2)
-	partition := int32(crc32.ChecksumIEEE(key) % 12)
 	store := checkpointStore{topic: "pair-state"}
 	checkpoints, err := store.collisionPairRecords(map[int32]*collisionPairPartition{
-		partition: {pairs: map[string]*collisionPair{string(key): pair}, frontier: &streampb.CollisionPairFrontier{NextOffset: 12}},
+		0: {pairs: map[string]*collisionPair{string(key): pair}, frontier: &streampb.CollisionPairFrontier{NextOffset: 12}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	restored := &collisionPairPartition{pairs: make(map[string]*collisionPair)}
 	for _, checkpoint := range checkpoints {
-		if err := applyCollisionPairCheckpoint(restored, checkpoint, 12); err != nil {
+		if err := applyCollisionPairCheckpoint(restored, checkpoint); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -72,6 +75,58 @@ func TestCollisionPairMergesCellVersionsAndRestoresExit(t *testing.T) {
 	_, late, _, err := evaluateCollisionPair(pairInput(left1, right1, rightID), nil, start.Add(2*time.Minute))
 	if err != nil || len(late) != 0 {
 		t.Fatalf("expired records recreated a contact after cleanup: %v, %v", late, err)
+	}
+}
+
+func TestCollisionProcessorJoinsLocationsFromDifferentPartitions(t *testing.T) {
+	t.Parallel()
+	left, right := uuid.New(), uuid.New()
+	configuration := newLocatingConfiguration(1)
+	configuration.geometry = &fenceConfiguration{}
+	configuration.geometry.rebuild()
+	for _, id := range []uuid.UUID{left, right} {
+		shard := &configuration.shards[configurationShard(id.String())]
+		if shard.trackables == nil {
+			shard.trackables = make(map[string]gen.Trackable)
+		}
+		shard.trackables[id.String()] = gen.Trackable{Id: id, Radius: proto.Float64(50)}
+	}
+	watch := &ConfigurationWatch{hubID: "hub"}
+	watch.cache.Store(configuration)
+	worker := &CollisionProcessor{
+		watch: watch, providers: map[string]struct{}{"gps": {}}, ttl: time.Minute,
+		site: newCollisionSite(), store: &checkpointStore{topic: "state"}, outputTopic: "transitions",
+		deadlines: deadlineQueue[*collisionPair]{byKey: make(map[string]*deadlineItem[*collisionPair])},
+		sampleDeadlines: deadlineQueue[*streampb.CollisionSample]{
+			byKey: make(map[string]*deadlineItem[*streampb.CollisionSample]),
+		},
+	}
+	at := time.Unix(1700000000, 0).UTC()
+	changes := make(map[string]*collisionPair)
+	for partition, id := range []uuid.UUID{left, right} {
+		estimate := collisionTestEstimate(t, id.String(), 1, 0.0001*float64(partition))
+		payload, err := proto.Marshal(estimate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, err := worker.processLocation(context.Background(), &kgo.Record{
+			Partition: int32(partition), Key: []byte(trackableStreamKey("hub", id.String())), Value: payload, Timestamp: at,
+		}, changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, record := range records {
+			if record.Topic == worker.outputTopic {
+				var transition streampb.CollisionTransition
+				if err := proto.Unmarshal(record.Value, &transition); err != nil {
+					t.Fatal(err)
+				}
+				requireCollisionTransition(t, []*streampb.CollisionTransition{&transition}, nil, gen.CollisionStart, at, right.String())
+			}
+		}
+	}
+	if len(changes) != 1 || len(worker.site.byAsset[left.String()]) != 1 || len(worker.site.byAsset[right.String()]) != 1 {
+		t.Fatalf("expected one active pair from the two partitions, got %d changes", len(changes))
 	}
 }
 
@@ -105,4 +160,12 @@ func requireCollisionTransition(t *testing.T, events []*streampb.CollisionTransi
 		t.Fatalf("unexpected %s event: %+v", kind, event)
 	}
 	return event
+}
+
+func collisionTestEstimate(t *testing.T, id string, sequence uint64, longitude float64) *streampb.MotionEstimate {
+	t.Helper()
+	result := routingTestEstimate(t, id, sequence, longitude, nil)
+	event := sha256.Sum256(fmt.Appendf(nil, "%s:%d", id, sequence))
+	result.EventId = event[:]
+	return result
 }

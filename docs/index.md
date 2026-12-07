@@ -7,12 +7,6 @@ Start here if you want the local runtime:
 
 - [`docs/getting-started.md`](getting-started.md)
 
-If you want the published container instead of a local build, the current Docker
-Hub repository is
-[`tryformation/openlocationhub`](https://hub.docker.com/r/tryformation/openlocationhub).
-As of 2026-06-11, the published release tag is `0.1.8`, and `latest` points to
-the current release image.
-
 The companion command line client is
 [`Open-Location-Stack/open-location-hub-cli`](https://github.com/Open-Location-Stack/open-location-hub-cli).
 It installs as `olh` and covers local login, resource CRUD, ingest helpers,
@@ -31,7 +25,7 @@ Core hub docs:
 - [`docs/configuration.md`](configuration.md)
 - [`docs/auth.md`](auth.md)
 - [`docs/rpc.md`](rpc.md)
-- [`deploy/hetzner/README.md`](../deploy/hetzner/README.md)
+- [Kubernetes deployment](../deploy/kubernetes/README.md)
 
 Connector docs:
 

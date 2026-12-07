@@ -1,13 +1,11 @@
 # Deploy Open Location Hub on Kubernetes
 
 Use [deploy.sh](deploy.sh) with an explicit Kubernetes context, a prepared
-namespace and one Hub per namespace. The Hub chart installs the API,
-asset router, motion estimator and configuration relay. It runs the
-embedded Goose migrations before the application rollout and runs a
-service health check afterward. PostgreSQL and Kafka have independent
+namespace and one Hub per namespace. The Hub chart installs the API, Ingress
+Location Processor, Location Kalman Filter Processor and configuration relay.
+It runs the embedded Goose migrations before rollout, then checks API health. PostgreSQL and Kafka have independent
 lifecycles and separate Helm releases. The API and configuration relay
-each use a single replica while they own compatibility state and
-publication. Router and estimator replicas can be configured independently
+each use a single replica. Worker replicas can be configured independently
 and share fixed Kafka partition counts.
 
 ## Prepare the stack
@@ -69,8 +67,9 @@ export DB_RELAY_SECRET=existing-hub-relay
 deploy/kubernetes/examples/reuse-postgresql.sh
 ```
 
-For existing Kafka, use the brokers, ACLs and four credential Secrets in
-the Hub values. The Secret keys are `username` and `password` unless the
+For existing Kafka, use the broker addresses and a Kafka credential Secret for each enabled workload
+in the Hub values. Provision the corresponding topic, consumer group and
+transactional ID permissions. The Secret keys are `username` and `password` unless the
 username is supplied via the role's `kafka.usernames` entry. Provision the
 topics beforehand and apply an independent retention override per event
 topic when needed. The defaults match the managed Kafka chart. Omit
@@ -111,57 +110,29 @@ The managed Kafka example uses Strimzi, a private TLS listener and
 SCRAM-SHA-512 with a distinct principal for each role. Kafka event topics
 default to `kafka.logRetentionMs=21600000` (six hours). Override individual
 logs in `kafka.topicRetentionMs` using the keys in `kafka.topics`. The
-estimator checkpoint topic stores current state with a compaction policy.
+estimator, geofence and collision checkpoint topics use compaction.
 Broker resources and topic declarations remain outside the application release.
 
-Set `kafka.estimatorConfigSecret` to enable revision-aware selection. Its
+Set `kafka.configReaderSecret` to enable revision-aware selection. Its
 `POSTGRES_URL` key should use a dedicated read-only role with the table access
-described in the [configuration guide](../../docs/configuration.md#asset-motion-estimator).
-The estimator uses `kafka.configMaxStale` as its configuration freshness grace.
+described in the [configuration guide](../../docs/configuration.md#location-kalman-filter-processor).
+The processors use `kafka.configMaxStale` as their configuration freshness grace.
 Choose fresh estimate and checkpoint topic names on the first rollout of this
 mode, and provision the same names in the managed Kafka values.
 
-Enable `kafka.fenceRouting` to produce shadow fence evaluation inputs.
-Keep the configuration secret enabled and extend its reader grants to
-`zones` and `fences`. Set `kafka.topics.fenceEvaluations` to the same value
-in both charts. The broker chart creates that topic and grants the estimator
-write access. Use a fresh estimate and checkpoint topic for the first
-routing rollout. Set `kafka.topicRetentionMs.fenceEvaluations` to override
-the shared six-hour event-log retention.
+Set `kafka.fenceReplicas` to run the Geofence Processor. It consumes
+`kafka.topics.estimates` directly and uses the configuration reader secret
+for zones, fences and locating rules. The chart provisions its state and
+transition topics alongside the enriched-location topic with matching fixed
+partition counts. The gateway subscribes to fence transitions when the
+processor is enabled.
 
-Set `kafka.fenceReplicas` to a positive number to start independent
-membership workers. Their partition count comes from the fence evaluation
-topic. Provision `fenceEvaluations`, `fenceTransitions` and `fenceState` with
-equal, fixed partition counts. With an external broker, bind
-`kafka.authSecrets.fence-worker` to its dedicated principal. The managed
-Kafka example creates this principal and provisions its ACLs. Set
-`kafka.topicRetentionMs.fenceTransitions` to override the six-hour window
-for entry and exit events. The compacted fence checkpoint stores active
-memberships across that window.
-
-For shadow collision candidates, set `kafka.collisionRouting` and a positive
-`kafka.collisionCellReplicas`. Use the same spatial configuration reader as
-fence routing. Set matching `collisionCells`, `collisionPairs` and
-`collisionCellState` topics in the application and broker values. The broker
-chart creates a dedicated cell-worker principal and ACLs. When using external
-Kafka, set `kafka.authSecrets.collision-cell-worker` to its credentials
-Secret. The event topics take independent retention overrides via
-`kafka.topicRetentionMs.collisionCells` and `kafka.topicRetentionMs.collisionPairs`.
-
-Set `kafka.collisionPairReplicas` to run the exact collision and timer workers
-against the pair topic. Keep `collisionPairs`, `collisionTransitions` and
-`collisionPairState` at the same partition count. The broker chart creates
-the pair-worker credentials. For an external broker, supply the Secret as
-`kafka.authSecrets.collision-pair-worker`. The pair input requires broker
-append timestamps. Set `kafka.topicRetentionMs.collisionTransitions` to
-override the default six-hour transition retention.
-
-With Kafka enabled, the API uses transactional ingress and reads committed
-observations and estimates for its gateway. The application chart adds the
-fence and collision transition subscriptions when the corresponding workers
-are enabled. For externally provisioned Kafka, grant the API principal the
-topic and transaction permissions listed in the
-[configuration guide](../../docs/configuration.md#kafka-ingest-and-gateway).
+For an independent UWB tracking area, set `kafka.collisionProviderIDs` to
+the site's provider IDs. The chart starts one Collision Processor and gives
+it the enriched-location topic, state topic and transition topic. For a
+shared Kafka cluster, provision a separate Hub topic set for each independent
+site and grant the chart's processor credentials access to that set. The gateway
+subscribes to collision transitions when provider IDs are configured.
 
 ## Disposable clusters
 

@@ -15,7 +15,7 @@ Connectors do not require hub patches. Most connectors need:
 ## Bundled Connector Examples
 
 The repository already includes a few connector-oriented projects under
-[`connectors/`](connectors):
+[`connectors/`](../connectors):
 
 - [`connectors/gtfs/README.md`](../connectors/gtfs/README.md):
   GTFS-RT vehicle ingest plus station-zone and fence bootstrap
@@ -82,18 +82,14 @@ The shared flow looks like this:
 
 ## Running A Connector Locally
 
-The recommended local development path is the shared demo runtime:
+The recommended local development path is the Kafka stack:
 
-1. Start the local stack:
-
-```bash
-local-hub/start_demo.sh
-```
+1. Start the [local Kafka setup](../local-hub/README.md).
 
 2. If auth is enabled, fetch a token:
 
 ```bash
-local-hub/fetch_demo_token.sh
+local-hub/fetch_demo_token.sh .env.example
 ```
 
 3. Create a connector-local env file with the hub URLs, optional token, and any
@@ -125,9 +121,9 @@ If you want a fast starting point:
   [`local-hub/README.md`](../local-hub/README.md)
   as the local runtime guide
 - use
-  [`specifications/omlox/websocket.md`](specifications/omlox/websocket.md)
+  [`specifications/omlox/websocket.md`](../specifications/omlox/websocket.md)
   or
-  [`specifications/omlox/mqtt.md`](specifications/omlox/mqtt.md)
+  [`specifications/omlox/mqtt.md`](../specifications/omlox/mqtt.md)
   as the transport source of truth
 
 Those files cover the structure needed for a first connector.

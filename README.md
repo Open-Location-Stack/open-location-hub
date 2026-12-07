@@ -1,11 +1,10 @@
 # Open Location Hub
 
-Version **0.2.0** introduces breaking API changes relative to earlier releases.
 The protocol baseline is the OMLOX Hub specification version 2.0.0 (August 2023).
 
 Open Location Hub is an OpenAPI-first Go implementation of an OMLOX-ready location hub. It provides OMLOX `/v2` REST resources, OMLOX companion MQTT and WebSocket surfaces, and hub-mediated RPC control-plane support for location-driven integrations.
 
-The hub is vendor-neutral and environment-driven. It runs with Postgres, MQTT, and JWT-based access control, and it follows a contract-first workflow with the normative REST contract in [specifications/openapi/omlox-hub.v0.yaml](specifications/openapi/omlox-hub.v0.yaml).
+The hub is vendor-neutral and environment-driven. It runs with Kafka, PostgreSQL, MQTT and JWT-based access control, and it follows a contract-first workflow with the normative REST contract in [specifications/openapi/omlox-hub.v0.yaml](specifications/openapi/omlox-hub.v0.yaml).
 
 Key capabilities:
 - OMLOX `/v2` REST resources and ingestion endpoints
@@ -15,9 +14,9 @@ Key capabilities:
 - companion `olh` CLI for REST, WebSocket, and RPC operations
 - JWT auth modes: `oidc`, `static`, and `hybrid`
 - RBAC and ownership-aware authorization
-- Dockerized local runtime for Postgres, Mosquitto, Dex, and the hub
+- Local Kafka stack with PostgreSQL, Mosquitto and Dex
 - Local starter stack with Perses and Prometheus dashboards
-- Kubernetes deployment with existing or managed PostgreSQL. [Deployment guide](deploy/kubernetes/README.md)
+- Kubernetes deployment with existing or managed PostgreSQL and Kafka. [Deployment guide](deploy/kubernetes/README.md)
 - `just` workflows for bootstrap, code generation, validation, and compose operations
 - Unit tests and Testcontainers-based integration coverage
 - Connector demonstrators under [`connectors/`](connectors)
@@ -27,17 +26,10 @@ Key capabilities:
 This project is an independent implementation. It is not affiliated with or certified by PROFIBUS Nutzerorganisation e.V. or PROFIBUS & PROFINET International unless stated otherwise. `omlox` is a trademark of PROFIBUS Nutzerorganisation e.V. The official omlox specifications remain subject to PI/PNO license terms.
 
 ## Quickstart
-1. `cp .env.example .env`
-2. `just bootstrap`
-3. `just generate`
-4. `just compose-up`
-5. `just run`
 
-If you want the easiest way to explore the hub locally, start with
-[docs/getting-started.md](docs/getting-started.md) and
-[local-hub/README.md](local-hub/README.md). That path brings up a local hub,
-Dex, Mosquitto, Postgres, and a preconfigured metrics stack for
-laptop development.
+Follow the [local Kafka setup](local-hub/README.md) to start the gateway,
+location processors and geofence processing. The
+[getting started guide](docs/getting-started.md) covers client access.
 
 ## Build Dependencies
 
@@ -64,7 +56,6 @@ Notes:
 - `just test-race` runs the Go race detector across the repository's testable packages
 - `just check` runs formatting, lint, tests, and build
 - `just test-int` runs integration tests with Docker
-- `just compose-logs` tails compose services
 
 ## CLI
 
@@ -102,35 +93,11 @@ olh locations stream
 olh rpc available
 ```
 
-## Docker Images
+## Deployment
 
-Open Location Hub images are available on Docker Hub as [`tryformation/openlocationhub`](https://hub.docker.com/r/tryformation/openlocationhub).
-
-As of 2026-06-11, the published tags include `0.1.8` and `latest`, and
-`latest` points to the current release image.
-
-Pull the current release explicitly with:
-
-```bash
-docker pull tryformation/openlocationhub:0.1.8
-```
-
-Or follow the moving release tag with:
-
-```bash
-docker pull tryformation/openlocationhub:latest
-```
-
-If you want the supporting local services from this repository as well:
-
-- use `just compose-up` for the basic local stack from [`docker-compose.yml`](docker-compose.yml), which brings up the hub, Postgres, Mosquitto, and Dex
-- use `just local-hub-up` for the local demo stack in [`local-hub/README.md`](local-hub/README.md), which adds the OpenTelemetry Collector, Prometheus, Alertmanager and Perses
-
-For the full set of environment variables and runtime options, see [`docs/configuration.md`](docs/configuration.md). For local setup walkthroughs, see [`docs/getting-started.md`](docs/getting-started.md) and [`local-hub/README.md`](local-hub/README.md).
-
-For a server-oriented Docker Compose deployment bundle with local Postgres,
-Mosquitto, OIDC auth, and an OpenTelemetry collector forwarding to host
-Elasticsearch, see [`deploy/hetzner/README.md`](deploy/hetzner/README.md).
+The [Kubernetes guide](deploy/kubernetes/README.md) covers the Hub workloads,
+image reference, and PostgreSQL and Kafka provisioning. The
+[configuration reference](docs/configuration.md) lists the runtime settings.
 
 ## Software Docs
 - [docs/getting-started.md](docs/getting-started.md)
@@ -140,7 +107,7 @@ Elasticsearch, see [`deploy/hetzner/README.md`](deploy/hetzner/README.md).
 - [docs/auth.md](docs/auth.md)
 - [docs/rpc.md](docs/rpc.md)
 - [docs/connectors.md](docs/connectors.md)
-- [0.2 integration compatibility](docs/omlox-0.2-integration-compatibility.md)
+- [OMLOX integration behavior](docs/omlox-0.2-integration-compatibility.md)
 - [docs/connectors-websocket.md](docs/connectors-websocket.md)
 - [docs/connectors-mqtt.md](docs/connectors-mqtt.md)
 

@@ -11,10 +11,10 @@ import (
 	"github.com/formation-res/open-location-hub/internal/stream"
 )
 
-func runAssetRouter(ctx context.Context) error {
+func runIngressLocationProcessor(ctx context.Context) error {
 	cfg, err := config.FromEnv()
 	if err != nil {
-		return fmt.Errorf("load asset-router config: %w", err)
+		return fmt.Errorf("load ingress-location-processor config: %w", err)
 	}
 	outputTopic := os.Getenv("KAFKA_ASSET_INPUT_TOPIC")
 	if outputTopic == "" {
@@ -22,26 +22,26 @@ func runAssetRouter(ctx context.Context) error {
 	}
 	group := os.Getenv("KAFKA_ASSET_ROUTER_GROUP")
 	if group == "" {
-		group = "location-hub.asset-router.v1"
+		group = "location-hub.ingress-location-processor.v1"
 	}
 	instance := strings.TrimSpace(os.Getenv("KAFKA_ASSET_ROUTER_INSTANCE"))
 	if instance == "" {
 		instance, err = os.Hostname()
 		if err != nil {
-			return fmt.Errorf("resolve asset-router instance ID: %w", err)
+			return fmt.Errorf("resolve ingress-location-processor instance ID: %w", err)
 		}
 	}
 
 	if cfg.Telemetry.ServiceName == "open-location-hub" {
-		cfg.Telemetry.ServiceName = "open-location-hub-asset-router"
+		cfg.Telemetry.ServiceName = "open-location-hub-ingress-location-processor"
 	}
 	telemetry, err := observability.NewRuntime(ctx, cfg.Telemetry, cfg.HubID)
 	if err != nil {
-		return fmt.Errorf("initialize asset-router telemetry: %w", err)
+		return fmt.Errorf("initialize ingress-location-processor telemetry: %w", err)
 	}
 	defer func() { _ = telemetry.Shutdown(context.WithoutCancel(ctx)) }()
 	ctx = observability.WithRuntime(ctx, telemetry)
-	router, err := stream.OpenAssetRouter(ctx, cfg.KafkaShadow, outputTopic, group, instance)
+	router, err := stream.OpenIngressLocationProcessor(ctx, cfg.KafkaShadow, outputTopic, group, instance)
 	if err != nil {
 		return fmt.Errorf("initialize asset router: %w", err)
 	}

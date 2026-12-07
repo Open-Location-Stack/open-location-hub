@@ -41,24 +41,17 @@ kafka:
     estimates: location-hub.motion-estimates.v1
     estimatorState: location-hub.estimator-state.v1
     configuration: location-hub.configuration.v1
-    fenceEvaluations: location-hub.fence-evaluations.v1
     fenceTransitions: location-hub.fence-transitions.v1
-    fenceState: location-hub.fence-state.v1
-    collisionCells: location-hub.collision-cells.v1
-    collisionPairs: location-hub.collision-pairs.v1
-    collisionCellState: location-hub.collision-cell-state.v1
+    fenceState: location-hub.geofence-state.v1
     collisionTransitions: location-hub.collision-transitions.v1
-    collisionPairState: location-hub.collision-pair-state.v1
-  routerGroup: location-hub.asset-router.v1
+    collisionState: location-hub.collision-state.v1
+  routerGroup: location-hub.ingress-location-processor.v1
   configHistory: 6h
   routerReplicas: 1
   estimatorReplicas: 1
-  estimatorConfigSecret: ""
-  fenceRouting: false
+  configReaderSecret: ""
   fenceReplicas: 0
-  collisionRouting: false
-  collisionCellReplicas: 0
-  collisionPairReplicas: 0
+  collisionProviderIDs: []
   configMaxStale: 30s
 telemetry:
   metricsEndpoint: ""

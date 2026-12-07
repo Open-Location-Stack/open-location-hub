@@ -107,6 +107,9 @@ func (d *Delivery) Run(ctx context.Context, service *hub.Service) error {
 		}
 		for record := range fetches.RecordsAll() {
 			stage := d.routes[record.Topic]
+			if stage == "estimate" && (hasStreamHeader(record, fenceDeadlineHeader) || isCollisionControl(record)) {
+				continue
+			}
 			start := time.Now()
 			publish := record.Offset >= d.tails[record.Topic][record.Partition].EpochOffset().Offset
 			worker, outcome := "stream_delivery", "delivered"

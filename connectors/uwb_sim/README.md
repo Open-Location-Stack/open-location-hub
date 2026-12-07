@@ -60,23 +60,18 @@ movement points.
 
 ## Shared Local Hub
 
-Start the reusable local hub runtime first:
-
-```bash
-local-hub/start_demo.sh
-```
+Start the gateway and processors using the [local Kafka setup](../../local-hub/README.md).
 
 Fetch an admin token when auth is enabled:
 
 ```bash
-local-hub/fetch_demo_token.sh
+local-hub/fetch_demo_token.sh .env.example
 ```
 
-The local demo compose for this repository enables:
-
-- `COLLISIONS_ENABLED=true`
-- `KALMAN_FILTER_ENABLED=true`
-- `KALMAN_EMIT_MAX_FREQUENCY_HZ=2`
+To observe collisions, set `KAFKA_COLLISION_PROVIDER_IDS=uwb-sim-demo` and
+`KAFKA_GATEWAY_COLLISION_TOPIC=location-hub.collision-transitions.v1` before
+starting the gateway, then start the Collision Processor. Use the same
+provider ID as `UWB_SIM_PROVIDER_ID` in your connector environment.
 
 ## Setup
 

@@ -90,7 +90,7 @@ func TestConfiguredEstimationUsesRetainedCandidateAfterRulesChange(t *testing.T)
 	}
 	snapshot := newLocatingConfiguration(10)
 	snapshot.shards[configurationShard("asset")].rules["asset"] = makeRules("uwb")
-	worker := &EstimateWorker{
+	worker := &LocationKalmanFilterProcessor{
 		configuration: &ConfigurationWatch{hubID: "hub"},
 		retention:     candidateRetention{location: time.Minute, proximity: time.Minute},
 	}

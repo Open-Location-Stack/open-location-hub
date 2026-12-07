@@ -2,9 +2,7 @@ package stream
 
 import (
 	"bytes"
-	"context"
 	"fmt"
-	"hash/crc32"
 	"math"
 
 	"github.com/formation-res/open-location-hub/internal/hub"
@@ -18,32 +16,7 @@ type collisionPairPartition struct {
 	frontier *streampb.CollisionPairFrontier
 }
 
-func (s *checkpointStore) restoreCollisionPairs(ctx context.Context, offsets map[int32]kgo.Offset) (map[int32]*collisionPairPartition, error) {
-	partitions := make(map[int32]*collisionPairPartition, len(offsets))
-	for partition := range offsets {
-		partitions[partition] = &collisionPairPartition{pairs: make(map[string]*collisionPair)}
-	}
-	if err := s.scan(ctx, offsets, func(record *kgo.Record) error {
-		return applyCollisionPairCheckpoint(partitions[record.Partition], record, s.partitions)
-	}); err != nil {
-		return nil, err
-	}
-	for partition, offset := range offsets {
-		state := partitions[partition]
-		committed := offset.EpochOffset().Offset
-		frontier := state.frontier
-		if frontier == nil && committed < 0 && len(state.pairs) == 0 {
-			continue
-		}
-		if frontier == nil || frontier.NextOffset != committed || !bytes.Equal(frontier.InputTopicId, s.inputID[:]) ||
-			!bytes.Equal(frontier.TransitionTopicId, s.outputID[:]) || frontier.TopologyVersion != collisionTopologyVersion {
-			return nil, fmt.Errorf("collision pair checkpoint for partition %d does not match topic generations and committed offset %d", partition, committed)
-		}
-	}
-	return partitions, nil
-}
-
-func applyCollisionPairCheckpoint(state *collisionPairPartition, record *kgo.Record, partitions int32) error {
+func applyCollisionPairCheckpoint(state *collisionPairPartition, record *kgo.Record) error {
 	if bytes.Equal(record.Key, frontierKey) {
 		state.frontier = new(streampb.CollisionPairFrontier)
 		return proto.Unmarshal(record.Value, state.frontier)
@@ -65,8 +38,7 @@ func applyCollisionPairCheckpoint(state *collisionPairPartition, record *kgo.Rec
 	if err := validatePairSamples(value.Left, value.Right); err != nil {
 		return err
 	}
-	if !bytes.Equal(record.Key, collisionPairKey(value.Left, value.Right)) ||
-		record.Partition != int32(crc32.ChecksumIEEE(record.Key)%uint32(partitions)) {
+	if !bytes.Equal(record.Key, collisionPairKey(value.Left, value.Right)) {
 		return fmt.Errorf("misplaced collision pair checkpoint")
 	}
 	if value.PhysicalArea > uint32(hub.FenceOutside) ||
@@ -118,6 +90,9 @@ func (s *checkpointStore) collisionPairRecords(batch map[int32]*collisionPairPar
 				}
 			}
 			records = append(records, &kgo.Record{Topic: s.topic, Partition: partition, Key: []byte(key), Value: value})
+		}
+		if updates.frontier == nil {
+			continue
 		}
 		frontier, err := proto.Marshal(updates.frontier)
 		if err != nil {

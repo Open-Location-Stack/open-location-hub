@@ -1,37 +1,71 @@
-# Local Hub starter stack
+# Local Kafka stack
 
-Run `just local-hub-up` from the repository root. The first run creates
-`local-hub/demo.env` from the example. The stack starts Open Location Hub,
-PostgreSQL, Mosquitto, Dex, the OpenTelemetry Collector, Prometheus,
-Alertmanager and Perses. A migration container prepares PostgreSQL before the
-Hub starts. The stack is for local development, demos and connector replay.
+Run these commands from the repository root with Docker Compose, `just` and
+the `goose` CLI installed. `just bootstrap` installs the repository's pinned
+Goose version. The stack starts the Hub gateway, PostgreSQL, Kafka,
+Mosquitto and Dex.
 
-- [Hub API](http://localhost:8080)
+## Start the gateway
+
+Keep an existing `.env` when restarting this stack. The examples below use
+the local PostgreSQL connection and credentials from `.env.example`.
+
+```bash
+test -f .env || cp .env.example .env
+docker compose --env-file .env.example up -d --wait postgres
+POSTGRES_URL='postgres://postgres:postgres@localhost:5432/openrtls?sslmode=disable' just migrate-up
+
+export KAFKA_GATEWAY_FENCE_TOPIC=location-hub.fence-transitions.v1
+just compose-shadow-up
+```
+
+Set `KAFKA_COLLISION_PROVIDER_IDS` to a comma-separated list of providers and
+`KAFKA_GATEWAY_COLLISION_TOPIC=location-hub.collision-transitions.v1` before
+starting the gateway if you want to test collision events. Use one configured
+tracking area. For local metrics, start with `just compose-shadow-monitoring-up`
+and use the [monitoring guide](../deploy/observability/README.md).
+
+## Start processing
+
+Run these commands in the same shell after the gateway is healthy. The
+gateway creates its persisted Hub identity on first startup. The processors
+use that identity and the Compose-network address of PostgreSQL.
+
+```bash
+curl -fsS --retry 20 --retry-connrefused http://localhost:8080/healthz
+
+hub_compose() {
+  docker compose --env-file .env.example -f docker-compose.yml \
+    -f deploy/kafka/compose.shadow.yaml "$@"
+}
+
+export HUB_ID="$(hub_compose exec -T postgres psql -U postgres -d openrtls \
+  -Atc 'SELECT hub_id FROM hub_metadata')"
+export HUB_CONFIG_READ_URL='postgres://postgres:postgres@postgres:5432/openrtls?sslmode=disable'
+
+hub_compose run -d --no-deps -e HUB_ID app config-relay
+hub_compose run -d --no-deps -e HUB_ID app ingress-location-processor
+hub_compose run -d --no-deps -e HUB_ID app location-kalman-filter-processor
+hub_compose run -d --no-deps -e HUB_ID app geofence-processor
+```
+
+If you configured collision providers, also run
+`hub_compose run -d --no-deps -e HUB_ID app collision-processor`. When using
+monitoring, add `-f deploy/observability/compose.hub.yaml` to `hub_compose`
+so the gateway and each processor export metrics to the same Collector.
+Use `hub_compose ps -a` to find the processor containers and stop them with
+`docker stop`. Run `hub_compose stop` to stop the services while keeping their
+containers and volumes for reuse.
+
+## Connect
+
+- API and health check at `http://localhost:8080`
 - WebSocket at `ws://localhost:8080/v2/ws/socket`
-- [Perses dashboards](http://localhost:8090/projects/location-hub)
-- `just local-hub-token` fetches an administrator token from Dex.
-- `just local-hub-logs` follows the Hub logs.
-- `just local-hub-down` stops the stack and keeps its data.
-
-Dex includes `admin@example.com`, `reader@example.com` and `owner@example.com`
-with the fixture password `testpass123`.
-
-## Metrics and state
-
-The [monitoring guide](../deploy/observability/README.md) describes the dashboards
-and the Kafka shadow profile. Perses binds to loopback on `DEMO_PERSES_PORT`.
-Prometheus, Alertmanager and the Collector use private Compose networks.
-PostgreSQL persists under `local-hub/state/postgres` by default. Prometheus
-and Alertmanager use Compose volumes. Perses loads dashboard definitions from
-Git at startup.
-
-Existing SigNoz installations can keep their historical metrics. Stop the old
-SigNoz Compose project independently after saving any history you need. If it
-still uses port 8090, set `DEMO_PERSES_PORT` to another free port before starting
-this stack.
-
-The demo uses the existing PostgreSQL 17 data layout. Upgrading an existing
-data directory to a new major version requires a PostgreSQL migration.
-
-See the [getting started guide](../docs/getting-started.md) for client
-examples and the [connector guide](../docs/connectors.md) for replay sources.
+- MQTT at `tcp://localhost:1883`
+- Dex uses the local accounts `admin@example.com`, `reader@example.com`
+  and `owner@example.com` with the fixture password `testpass123`.
+- Fetch an administrator token with
+  `local-hub/fetch_demo_token.sh .env.example`. The script returns JSON
+  containing `access_token`.
+- For load and recovery checks, use the
+  [airport functional profile](../connectors/replay/benchmarks/opensky-germany-2026-04-08/README.md#functional-profile).

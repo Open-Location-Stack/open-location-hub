@@ -54,22 +54,11 @@ Current repository contract status:
 
 ## Hub Extension: `properties.proximity_resolution`
 
-This repository reserves `Zone.properties.proximity_resolution` for hub-specific proximity resolver tuning.
-
-Supported keys:
-- `entry_confidence_min` (number, optional)
-- `exit_grace_duration` (duration string like `15s` or numeric seconds)
-- `boundary_grace_distance` (number, local coordinate units)
-- `min_dwell_duration` (duration string or numeric seconds)
-- `position_mode` (currently only `zone_position`)
-- `fallback_radius` (number, used when `zone.radius` is unset)
-- `stale_state_ttl` (duration string or numeric seconds)
-
-Behavior:
-- Hub-wide defaults come from environment configuration.
-- Zone-level values override hub defaults for that zone only.
-- Unknown keys are preserved for forward compatibility but ignored by the current resolver.
-
+For RFID and iBeacon zones, `properties.proximity_resolution.entry_confidence_min`
+overrides the Hub's minimum accepted confidence. Supply a nonnegative number.
+When the threshold is positive, a proximity observation must include a
+confidence value that meets it. The resolved location uses the zone's
+configured position and floor.
 
 Nonempty zone `foreign_id` values are unique (published section 7.7). Migration
 00003 enforces this in PostgreSQL; existing duplicates must be resolved before

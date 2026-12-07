@@ -15,14 +15,14 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// AssetRouter consumes validated observations and partitions associated inputs by asset.
-type AssetRouter struct {
+// IngressLocationProcessor consumes validated observations and partitions associated inputs by asset.
+type IngressLocationProcessor struct {
 	session     *kgo.GroupTransactSession
 	outputTopic string
 }
 
-// OpenAssetRouter joins the router group using a transaction namespace unique to this instance.
-func OpenAssetRouter(ctx context.Context, cfg config.KafkaShadowConfig, outputTopic, group, instance string) (*AssetRouter, error) {
+// OpenIngressLocationProcessor joins the router group using a transaction namespace unique to this instance.
+func OpenIngressLocationProcessor(ctx context.Context, cfg config.KafkaShadowConfig, outputTopic, group, instance string) (*IngressLocationProcessor, error) {
 	if !cfg.Enabled() || outputTopic == "" || outputTopic == cfg.Topic || group == "" || instance == "" {
 		return nil, fmt.Errorf("asset routing requires separate Kafka input and output topics, a group and an instance ID")
 	}
@@ -51,16 +51,16 @@ func OpenAssetRouter(ctx context.Context, cfg config.KafkaShadowConfig, outputTo
 			return nil, err
 		}
 	}
-	return &AssetRouter{session: session, outputTopic: outputTopic}, nil
+	return &IngressLocationProcessor{session: session, outputTopic: outputTopic}, nil
 }
 
 // Close leaves the consumer group and frees the Kafka connection.
-func (r *AssetRouter) Close() {
+func (r *IngressLocationProcessor) Close() {
 	r.session.Close()
 }
 
 // Run processes committed observations until shutdown or an unrecoverable gap.
-func (r *AssetRouter) Run(ctx context.Context) error {
+func (r *IngressLocationProcessor) Run(ctx context.Context) error {
 	telemetry := observability.RuntimeFromContext(ctx)
 	for ctx.Err() == nil {
 		fetches := r.session.PollRecords(ctx, 256)
@@ -68,7 +68,7 @@ func (r *AssetRouter) Run(ctx context.Context) error {
 			return nil
 		}
 		if err := fetches.Err(); err != nil {
-			return fmt.Errorf("fetch asset-router input: %w", err)
+			return fmt.Errorf("fetch ingress-location-processor input: %w", err)
 		}
 		n := fetches.NumRecords()
 		if n == 0 {

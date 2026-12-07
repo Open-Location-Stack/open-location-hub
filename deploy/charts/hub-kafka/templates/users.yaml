@@ -13,8 +13,7 @@
 {{- $routerGroup := .Values.kafka.routerGroup -}}
 {{- $estimateGroup := printf "%s.estimator" $t.estimatorState -}}
 {{- $fenceGroup := printf "%s.membership" $t.fenceState -}}
-{{- $collisionCellGroup := printf "%s.cells" $t.collisionCellState -}}
-{{- $collisionPairGroup := printf "%s.pairs" $t.collisionPairState -}}
+{{- $collisionGroup := printf "%s.site" $t.collisionState -}}
 {{- $topicRead := list "Read" "Describe" -}}
 {{- $topicWrite := list "Write" "Describe" -}}
 {{- $groupRead := list "Read" "Describe" -}}
@@ -27,42 +26,35 @@
     (dict "type" "topic" "name" $t.collisionTransitions "ops" $topicRead)
     (dict "type" "transactionalId" "name" "location-hub.ingress." "pattern" "prefix" "ops" $txnWrite)
     (dict "type" "cluster" "ops" (list "IdempotentWrite")))
-  "asset-router" (list
+  "ingress-location-processor" (list
     (dict "type" "topic" "name" $t.observations "ops" $topicRead)
     (dict "type" "topic" "name" $t.assetInputs "ops" $topicWrite)
     (dict "type" "group" "name" $routerGroup "ops" $groupRead)
     (dict "type" "transactionalId" "name" (printf "%s." $routerGroup) "pattern" "prefix" "ops" $txnWrite))
-  "asset-estimator" (list
+  "location-kalman-filter-processor" (list
     (dict "type" "topic" "name" $t.assetInputs "ops" $topicRead)
     (dict "type" "topic" "name" $t.configuration "ops" $topicRead)
     (dict "type" "topic" "name" $t.estimates "ops" $topicWrite)
-    (dict "type" "topic" "name" $t.fenceEvaluations "ops" $topicWrite)
-    (dict "type" "topic" "name" $t.collisionCells "ops" $topicWrite)
     (dict "type" "topic" "name" $t.estimatorState "ops" (list "Read" "Write" "Describe" "DescribeConfigs"))
     (dict "type" "cluster" "ops" (list "IdempotentWrite"))
     (dict "type" "group" "name" $estimateGroup "ops" $groupRead)
     (dict "type" "transactionalId" "name" (printf "%s." $estimateGroup) "pattern" "prefix" "ops" $txnWrite))
-  "fence-worker" (list
-    (dict "type" "topic" "name" $t.fenceEvaluations "ops" (list "Read" "Write" "Describe"))
+  "geofence-processor" (list
+    (dict "type" "topic" "name" $t.estimates "ops" (list "Read" "Write" "Describe")
+    (dict "type" "topic" "name" $t.configuration "ops" $topicRead))
     (dict "type" "topic" "name" $t.fenceTransitions "ops" $topicWrite)
     (dict "type" "topic" "name" $t.fenceState "ops" (list "Read" "Write" "Describe" "DescribeConfigs"))
     (dict "type" "cluster" "ops" (list "IdempotentWrite"))
     (dict "type" "group" "name" $fenceGroup "ops" $groupRead)
     (dict "type" "transactionalId" "name" (printf "%s." $fenceGroup) "pattern" "prefix" "ops" $txnWrite))
-  "collision-cell-worker" (list
-    (dict "type" "topic" "name" $t.collisionCells "ops" (list "Read" "Write" "Describe"))
-    (dict "type" "topic" "name" $t.collisionPairs "ops" $topicWrite)
-    (dict "type" "topic" "name" $t.collisionCellState "ops" (list "Read" "Write" "Describe" "DescribeConfigs"))
-    (dict "type" "cluster" "ops" (list "IdempotentWrite"))
-    (dict "type" "group" "name" $collisionCellGroup "ops" $groupRead)
-    (dict "type" "transactionalId" "name" (printf "%s." $collisionCellGroup) "pattern" "prefix" "ops" $txnWrite))
-  "collision-pair-worker" (list
-    (dict "type" "topic" "name" $t.collisionPairs "ops" (list "Read" "Write" "Describe" "DescribeConfigs"))
+  "collision-processor" (list
+    (dict "type" "topic" "name" $t.configuration "ops" $topicRead)
+    (dict "type" "topic" "name" $t.estimates "ops" (list "Read" "Write" "Describe" "DescribeConfigs"))
     (dict "type" "topic" "name" $t.collisionTransitions "ops" $topicWrite)
-    (dict "type" "topic" "name" $t.collisionPairState "ops" (list "Read" "Write" "Describe" "DescribeConfigs"))
+    (dict "type" "topic" "name" $t.collisionState "ops" (list "Read" "Write" "Describe" "DescribeConfigs"))
     (dict "type" "cluster" "ops" (list "IdempotentWrite"))
-    (dict "type" "group" "name" $collisionPairGroup "ops" $groupRead)
-    (dict "type" "transactionalId" "name" (printf "%s." $collisionPairGroup) "pattern" "prefix" "ops" $txnWrite))
+    (dict "type" "group" "name" $collisionGroup "ops" $groupRead)
+    (dict "type" "transactionalId" "name" (printf "%s." $collisionGroup) "pattern" "prefix" "ops" $txnWrite))
   "config-relay" (list
     (dict "type" "topic" "name" $t.configuration "ops" $topicWrite)
     (dict "type" "transactionalId" "name" "location-hub.config-relay." "pattern" "prefix" "ops" $txnWrite))

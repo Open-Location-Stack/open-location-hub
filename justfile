@@ -63,23 +63,19 @@ compose-shadow-monitoring-up:
 
 # Run the asset input router against the topics created by compose-shadow-up.
 compose-shadow-router:
-	docker compose --env-file .env.example -f docker-compose.yml -f deploy/kafka/compose.shadow.yaml run --no-deps --rm app asset-router
+	docker compose --env-file .env.example -f docker-compose.yml -f deploy/kafka/compose.shadow.yaml run --no-deps --rm app ingress-location-processor
 
 # Run the restartable estimator against the asset input and checkpoint topics.
 compose-shadow-estimator:
-	docker compose --env-file .env.example -f docker-compose.yml -f deploy/kafka/compose.shadow.yaml run --no-deps --rm app asset-estimator
+	docker compose --env-file .env.example -f docker-compose.yml -f deploy/kafka/compose.shadow.yaml run --no-deps --rm app location-kalman-filter-processor
 
-# Evaluate spatial inputs and commit shadow fence transitions.
+# Project geofence transitions from the enriched-location topic.
 compose-shadow-fences:
-	docker compose --env-file .env.example -f docker-compose.yml -f deploy/kafka/compose.shadow.yaml run --no-deps --rm app fence-worker
+	docker compose --env-file .env.example -f docker-compose.yml -f deploy/kafka/compose.shadow.yaml run --no-deps --rm app geofence-processor
 
-# Maintain collision cell indexes and publish pair candidates.
-compose-shadow-collision-cells:
-	docker compose --env-file .env.example -f docker-compose.yml -f deploy/kafka/compose.shadow.yaml run --no-deps --rm app collision-cell-worker
-
-# Evaluate exact contact and commit shadow collision events by pair.
-compose-shadow-collision-pairs:
-	docker compose --env-file .env.example -f docker-compose.yml -f deploy/kafka/compose.shadow.yaml run --no-deps --rm app collision-pair-worker
+# Track contact between nearby assets from the configured UWB providers.
+compose-shadow-collisions:
+	docker compose --env-file .env.example -f docker-compose.yml -f deploy/kafka/compose.shadow.yaml run --no-deps --rm app collision-processor
 
 # Write committed PostgreSQL configuration revisions to the shadow configuration topic.
 compose-shadow-config-relay:

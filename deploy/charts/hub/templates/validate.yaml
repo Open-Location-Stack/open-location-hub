@@ -23,18 +23,6 @@
 {{- if and .Values.ingress.enabled (not (and .Values.ingress.host .Values.ingress.tlsSecret)) -}}
 {{- fail "Ingress requires a hostname and TLS Secret" -}}
 {{- end -}}
-{{- if and .Values.kafka.fenceRouting (not (and .Values.kafka.enabled .Values.kafka.estimatorConfigSecret)) -}}
-{{- fail "Fence routing requires Kafka and kafka.estimatorConfigSecret" -}}
-{{- end -}}
-{{- if and (gt (int .Values.kafka.fenceReplicas) 0) (not .Values.kafka.fenceRouting) -}}
-{{- fail "Fence membership workers require kafka.fenceRouting" -}}
-{{- end -}}
-{{- if and .Values.kafka.collisionRouting (not (and .Values.kafka.enabled .Values.kafka.estimatorConfigSecret)) -}}
-{{- fail "Collision routing requires Kafka and kafka.estimatorConfigSecret" -}}
-{{- end -}}
-{{- if and (gt (int .Values.kafka.collisionCellReplicas) 0) (not .Values.kafka.collisionRouting) -}}
-{{- fail "Collision cell workers require kafka.collisionRouting" -}}
-{{- end -}}
-{{- if and (gt (int .Values.kafka.collisionPairReplicas) 0) (not (gt (int .Values.kafka.collisionCellReplicas) 0)) -}}
-{{- fail "Collision pair workers require kafka.collisionCellReplicas" -}}
+{{- if and (or (gt (int .Values.kafka.fenceReplicas) 0) .Values.kafka.collisionProviderIDs) (not (and .Values.kafka.enabled .Values.kafka.configReaderSecret)) -}}
+{{- fail "Geofence and collision processing require Kafka and kafka.configReaderSecret" -}}
 {{- end -}}

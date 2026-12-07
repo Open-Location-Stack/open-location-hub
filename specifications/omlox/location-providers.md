@@ -37,10 +37,9 @@ Advertise proximity updates (`Proximity` objects), which the hub converts into `
 
 Current repository behavior for proximity ingestion:
 - the hub resolves the referenced source to a proximity-capable zone by `zone.id` or `zone.foreign_id`
-- the hub may keep the currently resolved zone briefly to reduce flapping between nearby zones
 - the derived `Location` uses the resolved zone position in EPSG:4326 and inherits its floor
-- georeferenced zones also emit derived WGS84 publication for the resulting location
-- per-zone tuning comes from `Zone.properties.proximity_resolution`
+- the gateway commits the original proximity and derived location together in Kafka
+- zones can override the default minimum confidence with `Zone.properties.proximity_resolution.entry_confidence_min`
 
 ### Inferred resource lifecycle operations
 The Location Provider API is defined as setup + update advertisement API. The companion OpenAPI surface used in this repository now includes:

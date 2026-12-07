@@ -14,16 +14,17 @@ import (
 
 type partitionMemberships struct {
 	members  map[string]*fenceMembership
+	byAsset  map[string]map[string]*fenceMembership
 	frontier *streampb.FenceMembershipFrontier
 }
 
 func (s *checkpointStore) restoreFences(ctx context.Context, offsets map[int32]kgo.Offset) (map[int32]*partitionMemberships, error) {
 	partitions := make(map[int32]*partitionMemberships, len(offsets))
 	for partition := range offsets {
-		partitions[partition] = &partitionMemberships{members: make(map[string]*fenceMembership)}
+		partitions[partition] = &partitionMemberships{members: make(map[string]*fenceMembership), byAsset: make(map[string]map[string]*fenceMembership)}
 	}
 	if err := s.scan(ctx, offsets, func(record *kgo.Record) error {
-		return applyFenceCheckpoint(partitions[record.Partition], record, s.partitions)
+		return applyFenceCheckpoint(partitions[record.Partition], record)
 	}); err != nil {
 		return nil, err
 	}
@@ -42,7 +43,7 @@ func (s *checkpointStore) restoreFences(ctx context.Context, offsets map[int32]k
 	return partitions, nil
 }
 
-func applyFenceCheckpoint(partition *partitionMemberships, record *kgo.Record, partitionCount int32) error {
+func applyFenceCheckpoint(partition *partitionMemberships, record *kgo.Record) error {
 	if bytes.Equal(record.Key, frontierKey) {
 		partition.frontier = new(streampb.FenceMembershipFrontier)
 		return proto.Unmarshal(record.Value, partition.frontier)
@@ -54,7 +55,7 @@ func applyFenceCheckpoint(partition *partitionMemberships, record *kgo.Record, p
 		return nil
 	}
 	if record.Value == nil {
-		delete(partition.members, string(record.Key))
+		partition.set(string(record.Key), nil)
 		return nil
 	}
 	var checkpoint streampb.FenceMembershipCheckpoint
@@ -66,7 +67,7 @@ func applyFenceCheckpoint(partition *partitionMemberships, record *kgo.Record, p
 		checkpoint.EnteredAtUnixNano <= 0 || checkpoint.EnteredAtUnixNano > input.ProcessedAtUnixNano {
 		return fmt.Errorf("invalid fence membership checkpoint")
 	}
-	if err := validateFenceInput(record, input, partitionCount); err != nil {
+	if err := validateFenceInput(record, input); err != nil {
 		return err
 	}
 	state := &fenceMembership{
@@ -79,7 +80,7 @@ func applyFenceCheckpoint(partition *partitionMemberships, record *kgo.Record, p
 	if at := state.deadlines.Next(); !at.IsZero() && at.UnixNano() <= input.ProcessedAtUnixNano {
 		return fmt.Errorf("fence checkpoint contains an already expired membership")
 	}
-	partition.members[string(record.Key)] = state
+	partition.set(string(record.Key), state)
 	return nil
 }
 
@@ -122,4 +123,24 @@ func nanosOrZero(t time.Time) int64 {
 		return 0
 	}
 	return t.UnixNano()
+}
+
+func (p *partitionMemberships) set(key string, state *fenceMembership) {
+	if state != nil {
+		p.members[key] = state
+		asset := trackableStreamKey(state.observation.OriginHubId, state.observation.TrackableId)
+		if p.byAsset[asset] == nil {
+			p.byAsset[asset] = make(map[string]*fenceMembership)
+		}
+		p.byAsset[asset][key] = state
+		return
+	}
+	if prior := p.members[key]; prior != nil {
+		asset := trackableStreamKey(prior.observation.OriginHubId, prior.observation.TrackableId)
+		delete(p.members, key)
+		delete(p.byAsset[asset], key)
+		if len(p.byAsset[asset]) == 0 {
+			delete(p.byAsset, asset)
+		}
+	}
 }

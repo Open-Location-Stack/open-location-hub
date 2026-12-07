@@ -381,9 +381,9 @@ The repository MQTT surface covers:
 - topic hierarchy rooted at `/omlox/...`
 - location ingest and processed location publication
 - proximity ingest and derived location publication
-- fence event fan-out to all applicable topics
+- trackable fence transitions from the configured geofence topic, with fan-out to applicable MQTT topics
 - trackable motion publication in WGS84 and local coordinates when possible
-- collision event publication in WGS84
+- collision event publication in WGS84 from the configured tracking area
 - RPC method announcements, request handling topics, and response topics
 - support for OMLOX reserved RPC parameters and error codes
 
@@ -398,9 +398,11 @@ responses that need the receive loop to process acknowledgments. Saturation drop
 new messages with a runtime metric and throttled warning, including RPC discovery
 or responses using the same queue. MQTT QoS 1 does not guarantee application
 processing after such a drop; callers may time out and availability may expire.
-These limits and overload behavior are repository implementation choices.
+The gateway appends validated location and proximity observations to Kafka.
+The producer-facing MQTT acknowledgement confirms broker receipt. It carries
+no Hub commit status.
 
-Outbound event publication uses `MQTT_PUBLISH_WORKERS` (default 16) with a
+The gateway publishes committed stream outputs with `MQTT_PUBLISH_WORKERS` (default 16) with a
 bounded queue per worker. A worker waits for each QoS 1 acknowledgment before
 publishing the next message. The hub sends locations in order for each provider
 and source, and motions in order for each trackable. Different sources on the

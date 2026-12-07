@@ -34,7 +34,7 @@ Those settings expand the capture to:
 ## Example
 
 ```bash
-TOKEN=$(./local-hub/fetch_demo_token.sh | jq -r .access_token)
+TOKEN=$(./local-hub/fetch_demo_token.sh .env.example | jq -r .access_token)
 
 env \
   HUB_HTTP_URL=http://localhost:8080 \
@@ -50,9 +50,16 @@ env \
 
 ## Functional profile
 
-Run on a disposable Hub with `COLLISIONS_ENABLED=true` and an administrator
-token. Point both commands at the same Hub with `HUB_HTTP_URL`, `HUB_WS_URL`
-and `HUB_TOKEN` in the environment.
+Start a disposable [local Kafka stack](../../../../local-hub/README.md) with
+the configuration relay and all four processors. Set
+`KAFKA_COLLISION_PROVIDER_IDS=opensky-demo` and
+`KAFKA_GATEWAY_COLLISION_TOPIC=location-hub.collision-transitions.v1` before
+starting the gateway. The synthetic OpenSky capture exercises contact logic.
+Qualify production UWB workloads separately with a dense site trace and a
+latency target.
+
+Point both commands at the same Hub with `HUB_HTTP_URL`, `HUB_WS_URL` and
+an administrator's `HUB_TOKEN` in the environment.
 
 ```bash
 OPENSKY_AIRPORT_PRESET=germany uv run --project connectors/opensky \
@@ -64,35 +71,15 @@ uv run --project connectors/replay python connectors/replay/benchmark.py \
 
 For the accelerated workload, use `--rates 1 --target-duration-seconds 60
 --timeout-seconds 145` with the same gate. This workload schedules 159,740
-observations, including interpolation, and can expose decision-path drops.
+observations, including interpolation, and can reveal lag in downstream processors.
 
-To exercise shadow ingest on the local Docker stack, create the usual `.env`
-file, apply the PostgreSQL migrations and run `just compose-shadow-up`.
-Inspect the topic's end offsets before and after replay to verify mirrored
-record counts independently from live delivery. Run with a new topic or record
-both starting and ending offsets for each partition.
-With `just compose-shadow-router` running, also compare the consumer group's
-lag and the count of read-committed asset inputs. The airport capture uses one
-trackable per observation.
+Use fresh topics or capture starting offsets for each partition. Count
+observations and asset inputs with a `read_committed` consumer. Kafka
+transaction markers also occupy offsets. The capture has one trackable per
+observation. Check that the Ingress Location Processor catches up, then
+reconcile motion estimates and discrete fence and collision transitions
+against the observer. Location and motion counts at the WebSocket subscriber
+can be lower because the gateway coalesces position updates.
 
-With revision-aware estimation and spatial routing enabled, run
-`just compose-shadow-fences`. Compare the read-committed fence input and
-transition topics over the replay's offset range. Check that the group catches
-up, each transition ID is unique, entry and exit alternate per membership, and
-the worker restores a pending deadline after a replica leaves the group.
-Use Perses to compare shadow membership service time, handled/s and timer
-delay by worker replica. The benchmark's WebSocket gate continues to observe
-the compatibility path.
-
-For shadow collision candidates, enable estimator collision routing and run
-`just compose-shadow-collision-cells`. Use fresh topics for the run. Check
-that the cell worker group catches up and that repeated sample versions from
-different cells keep the same candidate ID and pair partition. Include two
-overlapping tracks followed by one track jumping away to check that a
-withdrawal delivers the newer position to the original pair key.
-
-Run `just compose-shadow-collision-pairs` to test exact contact and exit timers
-on the pair stream. Audit the read-committed transition topic for unique
-event IDs, start and end order, and agreement with the two sample versions.
-Stop the replica that owns a pair with a pending exit. Its peer should emit
-the exit at the original effective deadline without another location update.
+For recovery checks, stop and restart a Geofence Processor with a pending
+exit. Confirm recovery emits one exit with the scheduled exit timestamp. Include an estimate that jumps beyond the fence's coverage.

@@ -14,8 +14,8 @@ Spec references:
 - Current repository status:
   - `GET /v2/ws/socket` is implemented
   - the hub accepts `message`, `subscribe`, and `unsubscribe` and emits `message`, `subscribed`, `unsubscribed`, and `error`
-  - MQTT and WebSocket now consume the same internal hub-event stream
-  - `collision_events` is implemented behind the runtime flag `COLLISIONS_ENABLED` and returns `10002` when the topic is requested while disabled
+  - the gateway consumes committed Kafka records and delivers them to MQTT and WebSocket subscribers
+  - `collision_events` requires `KAFKA_GATEWAY_COLLISION_TOPIC`. Subscribing without it returns `10002`
   - `metadata_changes` exists as a repository-specific extension topic and is documented separately in `metadata-sync-extension.md`
 
 ## Endpoint
@@ -229,10 +229,10 @@ Hub behavior:
 - the hub must check trackable movements for collisions
 - collision events must be sent immediately
 - all collision events are hub-generated
-- current repository behavior is bounded to single-hub trackable-versus-trackable collision evaluation in WGS84 on the latest normalized motion state
+- the Kafka collision processor evaluates trackable pairs within one configured tracking area using their latest WGS84 motion estimates
 - collision thresholds are meter-based and use `Trackable.radius` when present, otherwise zero
 - WGS84 collision checks use a short-range planar approximation instead of geodesic math so evaluation stays cheap on the runtime hot path
-- collision evaluation is enabled only when `COLLISIONS_ENABLED=true`
+- configure the Collision Processor with the tracking area's providers and the gateway with its transition topic
 
 Client publish allowed:
 - no
@@ -383,6 +383,8 @@ The repository WebSocket surface covers:
 - JWT-in-`params.token` handling when authorization is enabled
 
 Current repository behavior notes:
+- `fence_events` comes from the configured geofence transition topic. The Geofence Processor evaluates trackable estimates.
+- Subscriptions deliver live events from the gateway. A reconnect starts a new subscription at the live stream.
 - authorization is evaluated per WebSocket message using dedicated WebSocket topic permissions from the auth registry
 - outbound delivery uses bounded per-connection queues with reserved capacity for discrete events and protocol responses. Newer pending location or motion output can replace older pending output. Discrete messages can be dropped when their queue is full.
 - duplicate subscriptions are allowed, with IDs allocated uniquely across connections during hub runtime

@@ -44,33 +44,10 @@ The main-branch JSON is byte-identical to both develop's working
   runtime behavior. Section 10.1 uses the fence's own timeout despite looser
   descriptions of provider/trackable `fence_timeout` fields.
 
-## Implementation reconciliation
+## Repository behavior
 
-The comparison found the following implementation gaps. Open Location Hub 0.2 addresses
-them in the normative contract, runtime, CLI, and local regression tests.
-
-| Gap before 0.2 | 0.2 behavior and evidence |
-| --- | --- |
-| Collections returned resources instead of IDs; several PUTs returned representations | ID collections, complete `/summary` resources, published 200/204 status distinctions; handler and CLI HTTP tests. |
-| Missing provider-to-trackable and fence-to-trackable/motion relationships | `/providers/{id}/trackables`, `/fences/{id}/trackables`, `/fences/{id}/motions`; relation and spatial-query tests. |
-| Bulk ingestion used POST | PUT with 204, synchronized CLI and connector scripts. |
-| Missing or ineffective `crs`, `zone_id`, `geojson`, `foreign_id`, `spatial_query`, `force_location_update`, and `subdivide` behavior | REST projection/filter/reprocessing and subdivision support; GeoJSON alternatives are represented in OpenAPI. |
-| GCP object encoding and insufficient mappings | Alternating geographic/local arrays with at least four pairs, finite-coordinate validation and preserved transform `source`. |
-| Sensor schemas constrained arbitrary JSON; enums and numeric constraints were too loose | Arbitrary JSON sensor documents, standard technology/type enums, double-precision numbers, nonnegative geometry and -1/infinite timeouts. |
-| Missing location defaults and ambiguous foreign zone mapping | Hub-generated timestamp fallback, zone/default floor, local/floor defaults, unknown-local-source rejection, unique nonempty zone `foreign_id`. |
-| Proximity coordinates and default hysteresis differed from the baseline | Zone WGS84 position and floor; immediate switching by default, optional hysteresis only when configured. |
-| Provider association and location choice ignored some trackables/rules | Every assigned trackable can be updated; per-trackable locating rules, generated-time ordering, deterministic ties, isolated Kalman state and forced reprocessing. |
-| Fence tolerance/deadline behavior depended on new observations | Table-13 transitions, specificity and fallback, autonomous expiry, retained logical membership, spatial-query distinction and deletion cleanup. |
-| Trackable extent and collision behavior used default radii, bounding boxes, or debouncing | Radius defaults to zero, circular footprint, tangency/holes/floor/height checks, first-mover ordering, every significant intersecting update, table-14 delays and autonomous expiry. |
-| WebSocket CRS parameters filtered instead of projecting; duplicate variants and connection-local subscription IDs | One default WGS84 variant, native local output on request, target projection of positions/geometry, floor/object-type filtering, IDs unique across connections. |
-| MQTT used 3.1.1 and retained announcements lacked expiry | MQTT 5, 120-second announcement expiry, external registry freshness and broker-backed integration coverage. |
-
-The comparison is an engineering conformance assessment, not certification. Optional
-hub extensions (for example Kalman normalization and proximity hysteresis) are
-separate from the default baseline. XCMD device execution still requires a
-hardware-specific adapter; federation is outside this single-hub implementation.
-Those existing deployment boundaries are not presented as new REST gaps.
-
-See [integration compatibility](../../docs/omlox-0.2-integration-compatibility.md)
-for script and CLI impacts. Live DeepHub and ZIGPOS checks are explicitly skipped
-because those hubs are unavailable.
+See the [integration notes](../../docs/omlox-0.2-integration-compatibility.md)
+for the current REST and transport behavior and the
+[Kafka architecture](../../docs/architecture.md) for processing and delivery
+boundaries. The companion fence and trackable notes describe the current
+timer, geometry and membership behavior.

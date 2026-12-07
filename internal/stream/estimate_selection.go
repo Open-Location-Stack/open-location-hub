@@ -56,7 +56,7 @@ func (c candidateRetention) expired(candidate *streampb.AssetInput, now int64) b
 	return time.Unix(0, now).Sub(time.Unix(0, obs.ReceivedAtUnixNano)) >= retention
 }
 
-func (w *EstimateWorker) estimateConfigured(input *streampb.AssetInput, previous *assetEstimateState, config *locatingConfiguration) (*streampb.MotionEstimate, *assetEstimateState, string, error) {
+func (w *LocationKalmanFilterProcessor) estimateConfigured(input *streampb.AssetInput, previous *assetEstimateState, config *locatingConfiguration) (*streampb.MotionEstimate, *assetEstimateState, string, error) {
 	if input.Observation.OriginHubId != w.configuration.hubID {
 		return nil, nil, "unconfigured_origin", nil
 	}
@@ -113,7 +113,6 @@ func (w *EstimateWorker) estimateConfigured(input *streampb.AssetInput, previous
 			SchemaVersion: filter.SchemaVersion, Sequence: filter.Sequence, Frame: filter.Frame,
 			ObservedAtUnixNano: filter.ObservedAtUnixNano, Axes: filter.Axes, Position: filter.Position,
 			SelectedInputId: filter.SelectedInputId,
-			FenceRouting:    filter.FenceRouting, CollisionRouting: filter.CollisionRouting,
 		}
 	} else {
 		return nil, nil, outcome, nil
