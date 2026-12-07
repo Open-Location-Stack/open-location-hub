@@ -81,6 +81,7 @@ type configAssembly struct {
 
 // OpenConfigurationWatch captures committed Kafka offsets before taking the
 // PostgreSQL snapshot, so revisions committed after the snapshot stay in view.
+// The watch loads zone transforms and can also include fence geometry and policy.
 func OpenConfigurationWatch(ctx context.Context, cfg config.KafkaShadowConfig, db *pgxpool.Pool, topic, hubID string, maxStale time.Duration, spatial bool) (*ConfigurationWatch, error) {
 	if !cfg.Enabled() || db == nil || topic == "" || hubID == "" || maxStale < time.Second {
 		return nil, fmt.Errorf("configuration watch requires Kafka, PostgreSQL, a topic, a Hub ID and at least one second of allowed staleness")
@@ -207,11 +208,8 @@ func loadLocatingConfiguration(ctx context.Context, db *pgxpool.Pool, hubID stri
 			}
 			snapshot.shards[configurationShard(row.ID)].providers[row.ID] = provider
 		}
-		if spatial {
-			snapshot.geometry, err = loadFenceConfiguration(ctx, q)
-			return err
-		}
-		return nil
+		snapshot.geometry, err = loadFenceConfiguration(ctx, q, spatial)
+		return err
 	})
 	return snapshot, err
 }
@@ -316,7 +314,7 @@ func (w *ConfigurationWatch) applyRecord(ctx context.Context, record *kgo.Record
 		return nil
 	}
 	start := time.Now()
-	changes, err := decodeLocatingChanges(bundle.Changes, current.geometry != nil)
+	changes, err := decodeLocatingChanges(bundle.Changes, current.geometry != nil && current.geometry.fences != nil)
 	if err != nil {
 		return err
 	}
@@ -342,7 +340,7 @@ func (current *locatingConfiguration) withChanges(revision int64, changes []loca
 		if change.kind == "trackable" {
 			if !updatedRules[index] {
 				shard.rules = maps.Clone(shard.rules)
-				if next.geometry != nil {
+				if next.geometry != nil && next.geometry.fences != nil {
 					shard.trackables = maps.Clone(shard.trackables)
 					if shard.trackables == nil {
 						shard.trackables = make(map[string]gen.Trackable)
@@ -425,7 +423,7 @@ func decodeLocatingChanges(rows []*streampb.ConfigurationRevision_Change, spatia
 	changes := make([]locatingChange, 0, len(rows))
 	for _, row := range rows {
 		kind := row.GetResourceKind()
-		if kind != "trackable" && kind != "location_provider" && !(spatial && (kind == "zone" || kind == "fence")) {
+		if kind != "trackable" && kind != "location_provider" && kind != "zone" && !(spatial && kind == "fence") {
 			continue
 		}
 		change := locatingChange{kind: kind}

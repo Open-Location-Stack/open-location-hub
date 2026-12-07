@@ -125,7 +125,7 @@ explicitly chosen retained input range before resuming.
 
 Set `HUB_CONFIG_READ_URL` to enable revision-aware selection. Use a dedicated
 PostgreSQL role with read access to `hub_metadata`, `hub_config_head`,
-`trackables` and `providers`. Supply the persisted `HUB_ID` and give the
+`trackables`, `providers`, and `zones`. Supply the persisted `HUB_ID` and give the
 worker read access to `KAFKA_CONFIG_TOPIC`. Each replica loads a consistent
 snapshot and follows the same committed configuration topic. It stops if it
 cannot verify that the active revision is current within

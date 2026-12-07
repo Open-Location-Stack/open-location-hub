@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/formation-res/open-location-hub/internal/config"
+	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
+	"github.com/formation-res/open-location-hub/internal/hub"
 	"github.com/formation-res/open-location-hub/internal/observability"
 	streampb "github.com/formation-res/open-location-hub/internal/stream/pb"
 	"github.com/formation-res/open-location-hub/internal/transform"
@@ -229,7 +232,7 @@ func (w *LocationKalmanFilterProcessor) prepare(ctx context.Context, fetches kgo
 		}
 		start := time.Now()
 		telemetry.RecordQueueWait(ctx, "asset_estimator", max(0, start.Sub(record.Timestamp)))
-		outputs, outcome, err := w.estimateRecord(record, previous, updates, configuration)
+		outputs, outcome, err := w.estimateRecord(ctx, record, previous, updates, configuration)
 		telemetry.RecordStreamServiceTime(ctx, "asset_estimator", "estimate", "motion", "shadow", time.Since(start))
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("estimate partition %d offset %d: %w", record.Partition, record.Offset, err)
@@ -247,7 +250,7 @@ func (w *LocationKalmanFilterProcessor) prepare(ctx context.Context, fetches kgo
 	return batch, results, outcomes, nil
 }
 
-func (w *LocationKalmanFilterProcessor) estimateRecord(record *kgo.Record, previous, updates *partitionEstimates, configuration *locatingConfiguration) ([]*kgo.Record, estimateOutcome, error) {
+func (w *LocationKalmanFilterProcessor) estimateRecord(ctx context.Context, record *kgo.Record, previous, updates *partitionEstimates, configuration *locatingConfiguration) ([]*kgo.Record, estimateOutcome, error) {
 	var input streampb.AssetInput
 	if err := proto.Unmarshal(record.Value, &input); err != nil {
 		return nil, estimateOutcome{}, fmt.Errorf("decode asset input: %w", err)
@@ -284,6 +287,11 @@ func (w *LocationKalmanFilterProcessor) estimateRecord(record *kgo.Record, previ
 		}
 		return nil, outcome, nil
 	}
+	if configuration != nil && configuration.geometry != nil {
+		if err := projectMotionEstimate(ctx, result, configuration.geometry.catalog); err != nil {
+			return nil, outcome, err
+		}
+	}
 	encoded, err := proto.Marshal(result)
 	if err != nil {
 		return nil, outcome, fmt.Errorf("marshal motion estimate: %w", err)
@@ -291,4 +299,21 @@ func (w *LocationKalmanFilterProcessor) estimateRecord(record *kgo.Record, previ
 	outputs := []*kgo.Record{{Topic: w.outputTopic, Partition: record.Partition, Key: key, Value: encoded}}
 	updates.assets[string(key)] = next
 	return outputs, outcome, nil
+}
+
+func projectMotionEstimate(ctx context.Context, estimate *streampb.MotionEstimate, catalog *hub.FenceCatalog) error {
+	var location gen.Location
+	if err := json.Unmarshal(estimate.LocationJson, &location); err != nil {
+		return fmt.Errorf("decode estimated motion for projection: %w", err)
+	}
+	world, projected := catalog.Frame(ctx, location)
+	if !projected {
+		return nil
+	}
+	position, err := estimateCoordinates(world.Position)
+	if err != nil {
+		return fmt.Errorf("encode WGS84 estimate position: %w", err)
+	}
+	estimate.Wgs84Position = position
+	return nil
 }

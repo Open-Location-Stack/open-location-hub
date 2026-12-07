@@ -399,8 +399,12 @@ type MotionEstimate struct {
 	FilterReset                       bool                   `protobuf:"varint,11,opt,name=filter_reset,json=filterReset,proto3" json:"filter_reset,omitempty"`
 	ConfigurationRevision             *int64                 `protobuf:"varint,12,opt,name=configuration_revision,json=configurationRevision,proto3,oneof" json:"configuration_revision,omitempty"`
 	TriggerAssetInputId               []byte                 `protobuf:"bytes,13,opt,name=trigger_asset_input_id,json=triggerAssetInputId,proto3" json:"trigger_asset_input_id,omitempty"`
-	unknownFields                     protoimpl.UnknownFields
-	sizeCache                         protoimpl.SizeCache
+	// A WGS84 [longitude, latitude, optional altitude] projection of the
+	// estimated position from the same configuration revision. Omitted for
+	// native WGS84 locations and when no valid projection is available.
+	Wgs84Position []float64 `protobuf:"fixed64,14,rep,packed,name=wgs84_position,json=wgs84Position,proto3" json:"wgs84_position,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MotionEstimate) Reset() {
@@ -520,6 +524,13 @@ func (x *MotionEstimate) GetConfigurationRevision() int64 {
 func (x *MotionEstimate) GetTriggerAssetInputId() []byte {
 	if x != nil {
 		return x.TriggerAssetInputId
+	}
+	return nil
+}
+
+func (x *MotionEstimate) GetWgs84Position() []float64 {
+	if x != nil {
+		return x.Wgs84Position
 	}
 	return nil
 }
@@ -2042,7 +2053,7 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12!\n" +
 	"\ftrackable_id\x18\x03 \x01(\tR\vtrackableId\x12D\n" +
-	"\vobservation\x18\x04 \x01(\v2\".locationhub.stream.v1.ObservationR\vobservation\"\xec\x04\n" +
+	"\vobservation\x18\x04 \x01(\v2\".locationhub.stream.v1.ObservationR\vobservation\"\x93\x05\n" +
 	"\x0eMotionEstimate\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12$\n" +
@@ -2057,7 +2068,8 @@ const file_observation_v1_proto_rawDesc = "" +
 	" \x01(\x01R\x18horizontalAccuracyMeters\x12!\n" +
 	"\ffilter_reset\x18\v \x01(\bR\vfilterReset\x12:\n" +
 	"\x16configuration_revision\x18\f \x01(\x03H\x00R\x15configurationRevision\x88\x01\x01\x123\n" +
-	"\x16trigger_asset_input_id\x18\r \x01(\fR\x13triggerAssetInputIdB\x19\n" +
+	"\x16trigger_asset_input_id\x18\r \x01(\fR\x13triggerAssetInputId\x12%\n" +
+	"\x0ewgs84_position\x18\x0e \x03(\x01R\rwgs84PositionB\x19\n" +
 	"\x17_configuration_revision\"\xeb\x04\n" +
 	"\x12EstimateCheckpoint\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x1a\n" +

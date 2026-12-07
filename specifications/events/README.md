@@ -25,8 +25,12 @@ IDs, per-trackable sequence, and the optional Hub configuration revision.
 Use configured spatial processors for revision-aware integration.
 `location_json` contains an OMLOX Location object with provider, source,
 position, CRS, and available floor and observation timestamps. Local
-coordinates use the source zone's frame. Resolve the matching floor
-transform before placing an asset on the FORMATION map.
+coordinates use the source zone's frame. When the transform is available,
+`wgs84_position` supplies the WGS84 longitude, latitude, and optional altitude
+of the same estimate, using the zone transform from its configuration
+revision. Geographic estimates already carry their WGS84 position in
+`location_json`. Keep an unprojected local estimate in its native frame
+until a matching transform is available.
 
 Fence transitions carry their own event and cause IDs, an entry or exit kind,
 and an embedded fence observation. Use the observation for the originating

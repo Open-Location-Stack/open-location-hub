@@ -53,6 +53,10 @@ message MotionEstimate {
   bool filter_reset = 11;
   optional int64 configuration_revision = 12;
   bytes trigger_asset_input_id = 13;
+  // A WGS84 [longitude, latitude, optional altitude] projection of the
+  // estimated position from the same configuration revision. Omitted for
+  // native WGS84 locations and when no valid projection is available.
+  repeated double wgs84_position = 14;
 }
 
 // EstimateCheckpoint is current state materialized by asset. Its compact-only

@@ -19,16 +19,12 @@ type fenceConfiguration struct {
 	catalog *hub.FenceCatalog
 }
 
-func loadFenceConfiguration(ctx context.Context, q *sqlcgen.Queries) (*fenceConfiguration, error) {
+func loadFenceConfiguration(ctx context.Context, q *sqlcgen.Queries, includeFences bool) (*fenceConfiguration, error) {
 	zones, err := q.ListZones(ctx)
 	if err != nil {
 		return nil, err
 	}
-	fences, err := q.ListFences(ctx)
-	if err != nil {
-		return nil, err
-	}
-	geometry := &fenceConfiguration{zones: make(map[string]gen.Zone, len(zones)), fences: make(map[string]gen.Fence, len(fences))}
+	geometry := &fenceConfiguration{zones: make(map[string]gen.Zone, len(zones))}
 	for _, row := range zones {
 		id := row.ID.String()
 		var zone gen.Zone
@@ -37,13 +33,20 @@ func loadFenceConfiguration(ctx context.Context, q *sqlcgen.Queries) (*fenceConf
 		}
 		geometry.zones[id] = zone
 	}
-	for _, row := range fences {
-		id := row.ID.String()
-		var fence gen.Fence
-		if err := decodeFenceResource(id, row.Payload, &fence); err != nil {
+	if includeFences {
+		fences, err := q.ListFences(ctx)
+		if err != nil {
 			return nil, err
 		}
-		geometry.fences[id] = fence
+		geometry.fences = make(map[string]gen.Fence, len(fences))
+		for _, row := range fences {
+			id := row.ID.String()
+			var fence gen.Fence
+			if err := decodeFenceResource(id, row.Payload, &fence); err != nil {
+				return nil, err
+			}
+			geometry.fences[id] = fence
+		}
 	}
 	geometry.rebuild()
 	return geometry, nil

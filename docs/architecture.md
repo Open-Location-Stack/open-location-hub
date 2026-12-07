@@ -39,6 +39,8 @@ geographic motion in Earth-centered metric coordinates and local motion in
 the source frame. Frame changes or gaps over 60 seconds reset the filter.
 Estimates carry an asset sequence, source event ID and uncertainty. A
 continuing estimate also carries the previous position and horizontal velocity.
+Revision-aware estimates in a non-geographic frame include a WGS84 position
+when the active configuration can transform the filtered estimate.
 
 The processor commits estimates, state checkpoints and input offsets in one
 Kafka transaction. Before processing an assigned partition, it restores the
