@@ -1,7 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 proj-env := 'PATH="$PWD/tools/bin:$PATH" PKG_CONFIG="$PWD/tools/bin/pkg-config"'
-staticcheck-version := "v0.8.1"
+staticcheck-version := "v0.8.2"
 govulncheck-version := "v1.8.0"
 
 bootstrap:

@@ -47,15 +47,6 @@ ensure_signoz_checkout() {
 
 ensure_signoz_checkout "$SIGNOZ_DIR" "$SIGNOZ_REF"
 
-SIGNOZ_RENDERED_COMPOSE="$STATE_DIR/signoz.docker-compose.rendered.yaml"
-
-render_signoz_compose() {
-  perl -0pe 's/- "8080:8080" # signoz port/- "'"${SIGNOZ_PORT:-8090}"':8080" # signoz port/' \
-    "$SIGNOZ_DIR/deploy/docker/docker-compose.yaml" > "$SIGNOZ_RENDERED_COMPOSE"
-}
-
-render_signoz_compose
-
 SIGNOZ_ADMIN_NAME="$(awk -F= '/^DEMO_SIGNOZ_ADMIN_NAME=/{print substr($0, index($0,$2))}' "$ENV_FILE" | tail -n1)"
 SIGNOZ_ADMIN_EMAIL="$(awk -F= '/^DEMO_SIGNOZ_ADMIN_EMAIL=/{print $2}' "$ENV_FILE" | tail -n1)"
 SIGNOZ_ADMIN_PASSWORD="$(awk -F= '/^DEMO_SIGNOZ_ADMIN_PASSWORD=/{print $2}' "$ENV_FILE" | tail -n1)"
@@ -64,6 +55,12 @@ SIGNOZ_ADMIN_NAME="${SIGNOZ_ADMIN_NAME:-Local Admin}"
 SIGNOZ_ADMIN_EMAIL="${SIGNOZ_ADMIN_EMAIL:-admin@local.test}"
 SIGNOZ_ADMIN_PASSWORD="${SIGNOZ_ADMIN_PASSWORD:-$SIGNOZ_ADMIN_PASSWORD_DEFAULT}"
 SIGNOZ_PORT="${SIGNOZ_PORT:-$SIGNOZ_PORT_DEFAULT}"
+
+# Compose resolves relative bind mounts from this file's directory.
+SIGNOZ_COMPOSE_DIR="$SIGNOZ_DIR/deploy/docker"
+SIGNOZ_RENDERED_COMPOSE="$SIGNOZ_COMPOSE_DIR/docker-compose.hub-demo.yaml"
+perl -0pe 's/- "8080:8080" # signoz port/- "'"$SIGNOZ_PORT"':8080" # signoz port/' \
+  "$SIGNOZ_COMPOSE_DIR/docker-compose.yaml" > "$SIGNOZ_RENDERED_COMPOSE"
 
 if ! curl -fsS "http://localhost:${SIGNOZ_PORT}/api/v2/healthz" >/dev/null 2>&1; then
   docker compose -p signoz -f "$SIGNOZ_RENDERED_COMPOSE" up -d

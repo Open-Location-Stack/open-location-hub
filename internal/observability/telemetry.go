@@ -16,7 +16,6 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	otellog "go.opentelemetry.io/otel/log"
-	globallog "go.opentelemetry.io/otel/log/global"
 	lognoop "go.opentelemetry.io/otel/log/noop"
 	"go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
@@ -200,7 +199,7 @@ func (r *Runtime) initProviders(ctx context.Context) error {
 			sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter)),
 		)
 		r.logger = r.logProvider
-		globallog.SetLoggerProvider(r.logProvider)
+		otel.SetLoggerProvider(r.logProvider)
 	}
 
 	return nil

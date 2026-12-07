@@ -60,7 +60,7 @@ The lint stack now verifies:
 
 ## Dependency validation
 
-CI reads Go 1.27.1 from `go.mod`. Its tool cache includes the runner architecture,
+CI reads Go 1.27.4 from `go.mod`. Its tool cache includes the runner architecture,
 `go.mod`, and the lowercase `justfile`, so changes to the toolchain or pinned
 bootstrap tools invalidate cached binaries. Both Go jobs use the same pins.
 The verification job also runs `just build` explicitly. SigNoz is a local demo
@@ -79,7 +79,7 @@ serialization, and runs the UWB simulator tests. CI covers Python 3.12 and 3.14.
 After editing Python requirements, run `uv lock --project <directory>` before
 validation. Use `uv lock --upgrade --project <directory>` for a dependency refresh.
 
-Container builds use Go 1.27.1 and Alpine 3.24 for both build and runtime stages.
+The build stage uses Go 1.27.4 on Alpine 3.24, and the runtime stage also uses Alpine 3.24.
 Integration fixtures use PostgreSQL 17.11, Valkey 9.1.2, Mosquitto 2.1.2, Dex
 2.45.1, and Python 3.14.6. PostgreSQL stays on major 17 to preserve compatibility
 with existing local and deployed data directories; a major upgrade needs a

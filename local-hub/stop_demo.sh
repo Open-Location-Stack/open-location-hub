@@ -3,18 +3,20 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${1:-$SCRIPT_DIR/demo.env}"
-SIGNOZ_DIR="$(awk -F= '/^DEMO_SIGNOZ_DIR=/{print $2}' "$ENV_FILE" | tail -n1)"
-SIGNOZ_DIR="${SIGNOZ_DIR:-${DEMO_SIGNOZ_DIR:-$SCRIPT_DIR/state/signoz}}"
 STATE_DIR="$(awk -F= '/^DEMO_STATE_DIR=/{print $2}' "$ENV_FILE" | tail -n1)"
 STATE_DIR="${STATE_DIR:-$SCRIPT_DIR/state}"
-if [[ "$SIGNOZ_DIR" != /* ]]; then
-  SIGNOZ_DIR="$SCRIPT_DIR/${SIGNOZ_DIR#./}"
-fi
 if [[ "$STATE_DIR" != /* ]]; then
   STATE_DIR="$SCRIPT_DIR/${STATE_DIR#./}"
 fi
 
-SIGNOZ_RENDERED_COMPOSE="$STATE_DIR/signoz.docker-compose.rendered.yaml"
+CONFIGURED_SIGNOZ_DIR="$(awk -F= '/^DEMO_SIGNOZ_DIR=/{print $2}' "$ENV_FILE" | tail -n1)"
+SIGNOZ_DIR="${SIGNOZ_DIR:-${DEMO_SIGNOZ_DIR:-$CONFIGURED_SIGNOZ_DIR}}"
+SIGNOZ_DIR="${SIGNOZ_DIR:-$STATE_DIR/signoz}"
+if [[ "$SIGNOZ_DIR" != /* ]]; then
+  SIGNOZ_DIR="$SCRIPT_DIR/${SIGNOZ_DIR#./}"
+fi
+
+SIGNOZ_RENDERED_COMPOSE="$SIGNOZ_DIR/deploy/docker/docker-compose.hub-demo.yaml"
 
 signoz_compose_down() {
   local project="$1"

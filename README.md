@@ -37,7 +37,7 @@ laptop development.
 
 ## Build Dependencies
 
-The hub uses native CRS transformation support via PROJ, so local builds need Go 1.27.1 or newer and PROJ development libraries.
+The hub uses native CRS transformation support via PROJ, so local builds need Go 1.27.4 or newer and PROJ development libraries.
 
 macOS with Homebrew:
 - `brew install just pkgconf proj`

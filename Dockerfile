@@ -1,4 +1,4 @@
-FROM golang:1.27.1-alpine3.24 AS build
+FROM golang:1.27.4-alpine3.24 AS build
 RUN apk add --no-cache build-base pkgconf proj-dev
 WORKDIR /src
 COPY go.mod go.sum* ./
