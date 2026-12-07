@@ -1,6 +1,8 @@
 broker:
   version: 4.3.2
   replicas: 3
+  storageType: persistent-claim
+  ephemeralSizeLimit: ""
   storageClass: ""
   storage: 50Gi
   minInSyncReplicas: 2
@@ -21,6 +23,8 @@ kafka:
     fenceState: location-hub.geofence-state.v1
     collisionTransitions: location-hub.collision-transitions.v1
     collisionState: location-hub.collision-state.v1
+  # Optional consumer group for the read-only FORMATION projector identity.
+  formationProjectorGroup: ""
   routerGroup: location-hub.ingress-location-processor.v1
   partitions: 12
   logRetentionMs: 21600000

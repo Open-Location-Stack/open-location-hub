@@ -1,6 +1,14 @@
 {{- $b := .Values.broker -}}
-{{- if and (not .Values.dev.singleNode) (or (lt (int $b.replicas) 3) (lt (int $b.minInSyncReplicas) 2)) -}}
-{{- fail "Production Kafka requires at least three replicas and two in-sync replicas" -}}
+{{- if not (has $b.storageType (list "persistent-claim" "ephemeral")) -}}
+{{- fail "Kafka storageType must be persistent-claim or ephemeral" -}}
+{{- end -}}
+{{- $ephemeral := eq $b.storageType "ephemeral" -}}
+{{- if $ephemeral -}}
+  {{- if or (ne (int $b.replicas) 1) (ne (int $b.minInSyncReplicas) 1) -}}
+    {{- fail "The ephemeral Kafka pilot uses one broker and one in-sync replica" -}}
+  {{- end -}}
+{{- else if and (not .Values.dev.singleNode) (or (lt (int $b.replicas) 3) (lt (int $b.minInSyncReplicas) 2)) -}}
+  {{- fail "Persistent production Kafka requires at least three replicas and two in-sync replicas" -}}
 {{- end -}}
 {{- if gt (int $b.minInSyncReplicas) (int $b.replicas) -}}
 {{- fail "Kafka minInSyncReplicas exceeds the number of replicas" -}}
@@ -17,11 +25,17 @@ spec:
   replicas: {{ $b.replicas }}
   roles: [controller, broker]
   storage:
-    type: persistent-claim
+    type: {{ $b.storageType }}
+    {{- if $ephemeral }}
+    {{- with $b.ephemeralSizeLimit }}
+    sizeLimit: {{ . | quote }}
+    {{- end }}
+    {{- else }}
     size: {{ $b.storage | quote }}
     deleteClaim: false
     {{- with $b.storageClass }}
     class: {{ . | quote }}
+    {{- end }}
     {{- end }}
   resources:
     {{- toYaml $b.resources | nindent 4 }}

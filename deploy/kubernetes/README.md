@@ -143,3 +143,33 @@ separate Kubernetes context and namespace. The migration and Helm smoke
 test check database binding and API health. Run the
 [airport functional profile](../../connectors/replay/benchmarks/opensky-germany-2026-04-08/README.md#functional-profile)
 for end-to-end verification.
+
+
+### FORMATION event reader
+
+With the managed Kafka chart, set `kafka.formationProjectorGroup` to the exact
+consumer group configured on the FORMATION projector. The chart provisions an
+additional `<release>-formation-projector` KafkaUser with read access to the
+motion estimates, fence transitions, and that group. Use the generated SCRAM
+credential and the broker CA with the Kafka client's `read_committed` isolation.
+Leave the setting empty for deployments without this reader.
+See the [Kafka event contract](../../specifications/events/README.md) for wire
+types, topic keys, headers and the order and identity requirements.
+
+
+### Single-broker FORMATION pilot
+
+For a new pilot broker, use the
+[FORMATION Kafka example](examples/formation-kafka-values.yaml) with the
+managed Kafka chart. It selects one broker/controller, an internal TLS
+listener with SCRAM credentials, and six-hour retention for event topics.
+The example sets an 8 GiB limit for the ephemeral broker volume. Size the
+limit and the node's available disk against measured ingress and the replay
+window before rollout.
+
+The broker uses a pod-local `emptyDir`. Pod replacement discards Kafka
+records, consumer offsets and compacted checkpoints. After replacement,
+verify topic provisioning and establish a new source epoch before resuming
+FORMATION projection. Keep the retained outbox and OpenSearch on their
+own storage. Use a new release for the ephemeral pilot because Strimzi
+treats a Kafka node pool's storage type as immutable.
