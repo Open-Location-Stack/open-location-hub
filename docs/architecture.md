@@ -66,6 +66,9 @@ against nearby fences and the trackable's active memberships. A trackable and
 all its fence memberships stay with the estimate partition. A wide fence can
 be evaluated independently by every worker with trackables in its coverage.
 An update that leaves a fence's coverage can still drive its exit timer.
+The worker waits for a complete configuration snapshot at least as recent as
+the triggering estimate's revision. If its watcher cannot catch up within
+the batch deadline, the worker leaves that batch's Kafka offsets uncommitted.
 
 The optional Collision Processor consumes enriched locations for an independent
 tracking area. It keeps an incremental spatial index and evaluates candidate

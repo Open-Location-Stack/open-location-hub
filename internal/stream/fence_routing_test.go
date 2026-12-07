@@ -3,12 +3,14 @@ package stream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	streampb "github.com/formation-res/open-location-hub/internal/stream/pb"
 	"github.com/google/uuid"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -25,6 +27,41 @@ func TestFenceEvaluationsIncludeDepartedMembership(t *testing.T) {
 	withoutMembership, err := fenceEvaluations(context.Background(), estimate, nil, cfg, at.UnixNano())
 	if err != nil || len(withoutMembership) != 0 {
 		t.Fatalf("unrelated fence evaluated an outside asset: %v %v", withoutMembership, err)
+	}
+}
+
+func TestGeofenceWaitsForMotionConfiguration(t *testing.T) {
+	t.Parallel()
+	oldFence := routingTestFence(t, 0.2, 50)
+	old := routingTestConfig(oldFence)
+	old.revision = 54
+	watcher := &ConfigurationWatch{hubID: "hub"}
+	watcher.cache.Store(old)
+	worker := &GeofenceProcessor{configuration: watcher}
+
+	estimate := routingTestEstimate(t, "asset", 51, 0, nil)
+	estimate.ConfigurationRevision = proto.Int64(57)
+	estimate.EventId = make([]byte, 32)
+	estimate.EventId[0] = 51
+	payload, err := proto.Marshal(estimate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := &kgo.Record{Key: []byte(trackableStreamKey("hub", "asset")), Value: payload, Timestamp: time.Unix(1700000000, 0)}
+	previous, updates := &partitionMemberships{}, &partitionMemberships{}
+	inputs, err := worker.evaluations(context.Background(), time.Now(), record, previous, updates)
+	if len(inputs) != 0 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("motion was routed before its configuration became available: %v, %v", inputs, err)
+	}
+
+	movedFence := routingTestFence(t, 0, 50)
+	movedFence.Id = oldFence.Id
+	current := old.withChanges(57, []locatingChange{{kind: "fence", id: movedFence.Id.String(), fence: movedFence}})
+	timer := time.AfterFunc(5*time.Millisecond, func() { watcher.cache.Store(current) })
+	defer timer.Stop()
+	inputs, err = worker.evaluations(context.Background(), time.Now().Add(time.Second), record, previous, updates)
+	if err != nil || len(inputs) != 1 || inputs[0].ConfigurationRevision != 57 || inputs[0].FenceId != movedFence.Id.String() {
+		t.Fatalf("motion was not routed using its available configuration and geometry: %v, %v", inputs, err)
 	}
 }
 

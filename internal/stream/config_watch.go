@@ -45,6 +45,28 @@ type ConfigurationWatch struct {
 	maxStale       time.Duration
 }
 
+func (w *ConfigurationWatch) snapshotAtLeast(ctx context.Context, revision int64, deadline time.Time) (*locatingConfiguration, error) {
+	current := w.cache.Load()
+	if current.revision >= revision {
+		return current, nil
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	retry := time.NewTicker(20 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("configuration revision %d has not reached required revision %d: %w", current.revision, revision, ctx.Err())
+		case <-retry.C:
+			current = w.cache.Load()
+			if current.revision >= revision {
+				return current, nil
+			}
+		}
+	}
+}
+
 type locatingConfiguration struct {
 	revision int64
 	shards   [configCacheShards]locatingConfigurationShard

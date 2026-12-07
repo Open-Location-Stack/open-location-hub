@@ -146,6 +146,12 @@ configuration database used by the Location Kalman Filter Processor. The
 reader also needs access to zones and fences. The configuration relay must
 publish to `KAFKA_CONFIG_TOPIC`.
 
+The processor waits up to five seconds per fetched batch for its watcher to
+reach the input motion estimate's configuration revision. A shorter
+`HUB_CONFIG_MAX_STALE` reduces that wait. A timeout stops the processor
+before the batch commits, so a replacement can retry from the committed
+offsets.
+
 | Setting | Default | Use |
 | --- | --- | --- |
 | `KAFKA_ESTIMATE_TOPIC` | `location-hub.motion-estimates.v1` | Reads enriched locations and appends timer records to the original partition. |

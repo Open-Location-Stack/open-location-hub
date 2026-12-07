@@ -116,6 +116,10 @@ Verify both published revisions, bundle digests and committed changes in
 Kafka. Check event retention independently per topic and verify compaction
 on the state topics.
 
+The geofence routing test presents a motion estimate at revision 57 to a
+watcher still at revision 54. It checks that routing times out before
+evaluation, then uses the updated geometry once revision 57 is available.
+
 ## Notes
 
 - `just generate` must run after OpenAPI changes so generated handler interfaces stay aligned.

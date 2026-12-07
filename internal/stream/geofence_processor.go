@@ -17,6 +17,7 @@ import (
 )
 
 const fenceDeadlineHeader = "location-hub.geofence-deadline"
+const fenceConfigurationWait = 5 * time.Second
 
 func trackableStreamKey(origin, trackable string) string {
 	return string(appendKeyPart(appendKeyPart(nil, origin), trackable))
@@ -227,6 +228,7 @@ type fenceOutcome struct{ trigger, outcome string }
 func (w *GeofenceProcessor) process(ctx context.Context, fetches kgo.Fetches) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	configurationDeadline := time.Now().Add(min(fenceConfigurationWait, w.configuration.maxStale))
 	batch := make(map[int32]*partitionMemberships)
 	var results []*kgo.Record
 	outcomes := make([]fenceOutcome, 0, fetches.NumRecords())
@@ -245,7 +247,7 @@ func (w *GeofenceProcessor) process(ctx context.Context, fetches kgo.Fetches) er
 			return fmt.Errorf("fence input partition %d offset %d precedes checkpoint %d", record.Partition, record.Offset, updates.frontier.NextOffset)
 		}
 		started := time.Now()
-		inputs, err := w.evaluations(ctx, record, previous, updates)
+		inputs, err := w.evaluations(ctx, configurationDeadline, record, previous, updates)
 		if err != nil {
 			return fmt.Errorf("route geofence partition %d offset %d: %w", record.Partition, record.Offset, err)
 		}
@@ -320,7 +322,7 @@ func (w *GeofenceProcessor) process(ctx context.Context, fetches kgo.Fetches) er
 	return nil
 }
 
-func (w *GeofenceProcessor) evaluations(ctx context.Context, record *kgo.Record, previous, updates *partitionMemberships) ([]*streampb.FenceEvaluation, error) {
+func (w *GeofenceProcessor) evaluations(ctx context.Context, configurationDeadline time.Time, record *kgo.Record, previous, updates *partitionMemberships) ([]*streampb.FenceEvaluation, error) {
 	if hasStreamHeader(record, fenceDeadlineHeader) {
 		input := new(streampb.FenceEvaluation)
 		if err := proto.Unmarshal(record.Value, input); err != nil {
@@ -345,7 +347,10 @@ func (w *GeofenceProcessor) evaluations(ctx context.Context, record *kgo.Record,
 	if asset != string(record.Key) || len(estimate.EventId) != 32 || estimate.Sequence == 0 {
 		return nil, fmt.Errorf("invalid motion estimate identity")
 	}
-	configuration := w.configuration.cache.Load()
+	configuration, err := w.configuration.snapshotAtLeast(ctx, estimate.GetConfigurationRevision(), configurationDeadline)
+	if err != nil {
+		return nil, err
+	}
 	var activeFenceIDs []string
 	for key, member := range previous.byAsset[asset] {
 		if _, changed := updates.byAsset[asset][key]; !changed {
