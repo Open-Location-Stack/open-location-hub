@@ -48,8 +48,11 @@ just local-hub-up
 
 The first run also clones the pinned SigNoz deploy repository revision declared
 in `demo.env` and starts that stack separately before starting the hub demo
-compose project. After SigNoz starts, the launcher bootstraps the local admin
-account and provisions the default Open Location Hub dashboards.
+compose project. The launcher writes `docker-compose.hub-demo.yaml` beside
+the upstream Compose file inside the SigNoz checkout, so ClickHouse and
+collector bind mounts resolve to the files shipped with that revision.
+After SigNoz starts, the launcher bootstraps the local admin account and
+provisions the default Open Location Hub dashboards.
 
 Stop it:
 
