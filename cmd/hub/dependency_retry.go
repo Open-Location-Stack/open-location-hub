@@ -67,6 +67,10 @@ func retryableDependencyError(err error) bool {
 		syscall.ENETDOWN, syscall.ENETUNREACH, syscall.EADDRNOTAVAIL:
 		return true
 	}
+	// Franz-go can report private broker transport errors through a group poll.
+	if kgo.IsRetryableBrokerErr(err) {
+		return true
+	}
 	var timeout net.Error
 	return errors.As(err, &timeout) && timeout.Timeout()
 }

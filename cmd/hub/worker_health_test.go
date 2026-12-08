@@ -17,6 +17,11 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
+type retryableBrokerTransportError struct{}
+
+func (retryableBrokerTransportError) Error() string   { return "temporary broker transport error" }
+func (retryableBrokerTransportError) Temporary() bool { return true }
+
 func TestWorkerReadinessFollowsFreshSessions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -73,7 +78,7 @@ func TestWorkerReadinessFollowsFreshSessions(t *testing.T) {
 	second := nextSession()
 	second.ready(true)
 	checkHealth(http.StatusOK)
-	second.stop <- fmt.Errorf("restore checkpoint: %w", context.DeadlineExceeded)
+	second.stop <- fmt.Errorf("fetch committed input: %w", &kgo.ErrGroupSession{Err: retryableBrokerTransportError{}})
 	third := nextSession()
 	checkHealth(http.StatusServiceUnavailable)
 	third.stop <- fmt.Errorf("fetch committed input: %w", kerr.OffsetOutOfRange)
@@ -98,11 +103,15 @@ func TestDependencyRetryClassification(t *testing.T) {
 		{"network", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, true},
 		{"postgres restart", &pgconn.PgError{Code: "57P03"}, true},
 		{"kafka coordinator", kerr.CoordinatorNotAvailable, true},
+		{"kafka group transport", &kgo.ErrGroupSession{Err: retryableBrokerTransportError{}}, true},
+		{"checkpoint timeout", context.DeadlineExceeded, true},
 		{"postgres password", &pgconn.PgError{Code: "28P01"}, false},
 		{"invalid configuration", errors.New("invalid checkpoint topic policy"), false},
 		{"kafka fenced", kerr.ProducerFenced, false},
 		{"kafka replaced topic", kerr.UnknownTopicID, false},
 		{"kafka truncated", &kgo.ErrDataLoss{}, false},
+		{"kafka group authorization", &kgo.ErrGroupSession{Err: kerr.GroupAuthorizationFailed}, false},
+		{"kafka group transport and expired offset", &kgo.ErrGroupSession{Err: errors.Join(retryableBrokerTransportError{}, kerr.OffsetOutOfRange)}, false},
 		{"timeout with fatal abort", errors.Join(context.DeadlineExceeded, kerr.ProducerFenced), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -94,11 +94,12 @@ partition assignment and checkpoint restore take place inside the session.
 Readiness does not report whether each partition has caught up.
 
 A transient Kafka, PostgreSQL, or network error closes the session and opens
-fresh connections after a jittered delay. Backoff grows from 250 milliseconds
-to 10 seconds, and stops on shutdown. Existing group offsets and checkpoint
-stores still govern restart. An expired offset, incompatible checkpoint,
-invalid configuration, or authentication failure stops the worker for
-operator action.
+fresh connections after a jittered delay. This includes Kafka broker
+disconnects reported during a consumer group poll. Backoff grows from 250
+milliseconds to 10 seconds and stops on shutdown. The new session resumes
+from the committed group offsets and checkpoint stores. An expired offset,
+incompatible checkpoint, invalid configuration, or authentication failure
+ends the worker session and requires operator action.
 
 ### Ingress Location Processor
 

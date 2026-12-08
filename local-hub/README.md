@@ -92,8 +92,11 @@ The k3d command updates both service endpoints when Compose recreates the
 containers. Use these endpoints with local development credentials.
 
 This profile runs one private Kafka broker with a 512 MiB temporary filesystem
-and six-hour retention on event topics. Hub PostgreSQL uses a separate local
-volume. `just formation-local stop` discards Kafka data, offsets and checkpoints.
+and six-hour retention on event topics. Compose restarts the Hub gateway and
+processors unless stopped explicitly. The processors also reconnect internally
+after transient Kafka failures and resume from their committed offsets. Hub
+PostgreSQL uses a separate local volume. `just formation-local stop` discards
+Kafka data, offsets and checkpoints.
 Run the same startup command again to provision the broker and reconnect the
 local services. Current FORMATION API and Agent deployments need integration
 configuration and code to use those endpoints.
