@@ -261,7 +261,7 @@ RETURNING hub_id`, b.hubID, workerEnv("HUB_LABEL", "open-location-hub")).Scan(&a
 		if _, err := tx.Exec(ctx, "GRANT SELECT, INSERT, UPDATE, DELETE ON public.zones, public.providers, public.trackables, public.fences TO "+runtime); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "GRANT SELECT ON public.hub_metadata, public.hub_deployment_binding, public.hub_geometry_commit_receipts, public.hub_geometry_tombstone_sources TO "+runtime); err != nil {
+		if _, err := tx.Exec(ctx, "GRANT SELECT ON public.hub_metadata, public.hub_deployment_binding, public.hub_geometry_commit_receipts, public.hub_geometry_tombstone_sources, public.hub_geometry_source_evidence TO "+runtime); err != nil {
 			return err
 		}
 		if relayUser != "" {

@@ -701,6 +701,9 @@ type GeometryConfigurationRevision struct {
 	// SourceForeignId The last stored foreign_id for a deletion whose source identity was recorded.
 	SourceForeignId *string `json:"source_foreign_id,omitempty"`
 
+	// SourceRevisionSha256 The Agent's recorded source revision digest for this current geometry commit, when supplied.
+	SourceRevisionSha256 *string `json:"source_revision_sha256,omitempty"`
+
 	// State An unrecorded resource has a permanent workspace claim without commit evidence.
 	State GeometryConfigurationRevisionState `json:"state"`
 }
@@ -1228,6 +1231,9 @@ type HeaderExpectedGeometryForeignId = string
 // HeaderGeometryReceipt defines model for HeaderGeometryReceipt.
 type HeaderGeometryReceipt string
 
+// HeaderGeometrySourceRevision defines model for HeaderGeometrySourceRevision.
+type HeaderGeometrySourceRevision = string
+
 // ProviderId defines model for ProviderId.
 type ProviderId = string
 
@@ -1286,6 +1292,9 @@ type CreateFenceParams struct {
 
 	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission. An exact PUT or DELETE also requires X-Hub-Geometry-Expected-Foreign-Id.
 	XHubGeometryReceipt *CreateFenceParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+
+	// XHubGeometrySourceRevisionSha256 Digest of the source version set observed by the authenticated Agent. Accepted only on receipt-enabled POST or PUT. The Hub stores the opaque digest with the geometry commit.
+	XHubGeometrySourceRevisionSha256 *HeaderGeometrySourceRevision `json:"X-Hub-Geometry-Source-Revision-Sha256,omitempty"`
 }
 
 // CreateFenceParamsXHubGeometryReceipt defines parameters for CreateFence.
@@ -1347,6 +1356,9 @@ type UpdateFenceParams struct {
 
 	// XHubGeometryExpectedForeignId Exact nonblank source identifier, up to 512 UTF-8 bytes, for a receipt-enabled PUT or DELETE. The Hub compares it with the stored foreign_id in the mutation. PUT must send the same foreign_id in its body. A different stored value fails the precondition.
 	XHubGeometryExpectedForeignId *HeaderExpectedGeometryForeignId `json:"X-Hub-Geometry-Expected-Foreign-Id,omitempty"`
+
+	// XHubGeometrySourceRevisionSha256 Digest of the source version set observed by the authenticated Agent. Accepted only on receipt-enabled POST or PUT. The Hub stores the opaque digest with the geometry commit.
+	XHubGeometrySourceRevisionSha256 *HeaderGeometrySourceRevision `json:"X-Hub-Geometry-Source-Revision-Sha256,omitempty"`
 }
 
 // UpdateFenceParamsXHubGeometryReceipt defines parameters for UpdateFence.
@@ -1563,6 +1575,9 @@ type ListZonesParams struct {
 type CreateZoneParams struct {
 	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission. An exact PUT or DELETE also requires X-Hub-Geometry-Expected-Foreign-Id.
 	XHubGeometryReceipt *CreateZoneParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+
+	// XHubGeometrySourceRevisionSha256 Digest of the source version set observed by the authenticated Agent. Accepted only on receipt-enabled POST or PUT. The Hub stores the opaque digest with the geometry commit.
+	XHubGeometrySourceRevisionSha256 *HeaderGeometrySourceRevision `json:"X-Hub-Geometry-Source-Revision-Sha256,omitempty"`
 }
 
 // CreateZoneParamsXHubGeometryReceipt defines parameters for CreateZone.
@@ -1593,6 +1608,9 @@ type UpdateZoneParams struct {
 
 	// XHubGeometryExpectedForeignId Exact nonblank source identifier, up to 512 UTF-8 bytes, for a receipt-enabled PUT or DELETE. The Hub compares it with the stored foreign_id in the mutation. PUT must send the same foreign_id in its body. A different stored value fails the precondition.
 	XHubGeometryExpectedForeignId *HeaderExpectedGeometryForeignId `json:"X-Hub-Geometry-Expected-Foreign-Id,omitempty"`
+
+	// XHubGeometrySourceRevisionSha256 Digest of the source version set observed by the authenticated Agent. Accepted only on receipt-enabled POST or PUT. The Hub stores the opaque digest with the geometry commit.
+	XHubGeometrySourceRevisionSha256 *HeaderGeometrySourceRevision `json:"X-Hub-Geometry-Source-Revision-Sha256,omitempty"`
 }
 
 // UpdateZoneParamsXHubGeometryReceipt defines parameters for UpdateZone.
@@ -3765,6 +3783,25 @@ func (siw *ServerInterfaceWrapper) CreateFence(w http.ResponseWriter, r *http.Re
 
 	}
 
+	// ------------- Optional header parameter "X-Hub-Geometry-Source-Revision-Sha256" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Source-Revision-Sha256")]; found {
+		var XHubGeometrySourceRevisionSha256 HeaderGeometrySourceRevision
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Source-Revision-Sha256", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Source-Revision-Sha256", valueList[0], &XHubGeometrySourceRevisionSha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Source-Revision-Sha256", Err: err})
+			return
+		}
+
+		params.XHubGeometrySourceRevisionSha256 = &XHubGeometrySourceRevisionSha256
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateFence(w, r, params)
 	}))
@@ -4040,6 +4077,25 @@ func (siw *ServerInterfaceWrapper) UpdateFence(w http.ResponseWriter, r *http.Re
 		}
 
 		params.XHubGeometryExpectedForeignId = &XHubGeometryExpectedForeignId
+
+	}
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Source-Revision-Sha256" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Source-Revision-Sha256")]; found {
+		var XHubGeometrySourceRevisionSha256 HeaderGeometrySourceRevision
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Source-Revision-Sha256", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Source-Revision-Sha256", valueList[0], &XHubGeometrySourceRevisionSha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Source-Revision-Sha256", Err: err})
+			return
+		}
+
+		params.XHubGeometrySourceRevisionSha256 = &XHubGeometrySourceRevisionSha256
 
 	}
 
@@ -5504,6 +5560,25 @@ func (siw *ServerInterfaceWrapper) CreateZone(w http.ResponseWriter, r *http.Req
 
 	}
 
+	// ------------- Optional header parameter "X-Hub-Geometry-Source-Revision-Sha256" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Source-Revision-Sha256")]; found {
+		var XHubGeometrySourceRevisionSha256 HeaderGeometrySourceRevision
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Source-Revision-Sha256", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Source-Revision-Sha256", valueList[0], &XHubGeometrySourceRevisionSha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Source-Revision-Sha256", Err: err})
+			return
+		}
+
+		params.XHubGeometrySourceRevisionSha256 = &XHubGeometrySourceRevisionSha256
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateZone(w, r, params)
 	}))
@@ -5698,6 +5773,25 @@ func (siw *ServerInterfaceWrapper) UpdateZone(w http.ResponseWriter, r *http.Req
 		}
 
 		params.XHubGeometryExpectedForeignId = &XHubGeometryExpectedForeignId
+
+	}
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Source-Revision-Sha256" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Source-Revision-Sha256")]; found {
+		var XHubGeometrySourceRevisionSha256 HeaderGeometrySourceRevision
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Source-Revision-Sha256", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Source-Revision-Sha256", valueList[0], &XHubGeometrySourceRevisionSha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Source-Revision-Sha256", Err: err})
+			return
+		}
+
+		params.XHubGeometrySourceRevisionSha256 = &XHubGeometrySourceRevisionSha256
 
 	}
 

@@ -19,6 +19,7 @@ func TestGeometryWriteReceiptUsesTransactionResult(t *testing.T) {
 	payload := []byte("{\"radius\": 3.00}")
 	commitFailure := errors.New("commit failed")
 	digest := strings.Repeat("a", 64)
+	sourceRevision := strings.Repeat("b", 64)
 	for _, tt := range []struct {
 		name               string
 		readErr, commitErr error
@@ -30,10 +31,11 @@ func TestGeometryWriteReceiptUsesTransactionResult(t *testing.T) {
 		{name: "failed commit", commitErr: commitFailure},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, receipt := WithGeometryWriteReceipt(scoped, "formation:workspace-a:source")
+			ctx, receipt := WithGeometryWriteReceipt(scoped, "formation:workspace-a:source", sourceRevision)
 			tx := &geometryWriteTestTx{read: func(arg sqlcgen.GetWorkspaceGeometryWriteReceiptParams) (sqlcgen.GetWorkspaceGeometryWriteReceiptRow, error) {
 				if arg.WorkspaceID != "workspace-a" || arg.ResourceKind != "zone" || arg.ResourceID != id.String() ||
-					arg.Deleted || string(arg.Payload) != string(payload) {
+					arg.Deleted || string(arg.Payload) != string(payload) ||
+					arg.ExpectedSourceRevision != (pgtype.Text{String: sourceRevision, Valid: true}) {
 					t.Fatalf("receipt read did not use the normalized write result: %+v", arg)
 				}
 				return sqlcgen.GetWorkspaceGeometryWriteReceiptRow{
@@ -52,8 +54,8 @@ func TestGeometryWriteReceiptUsesTransactionResult(t *testing.T) {
 				return tt.commitErr
 			}}}
 			err := s.writeGeometryWithReceipt(ctx, "zone", id, false, func(queries sqlcgen.Querier) ([]byte, error) {
-				if queries != tx || !tx.bootstrap {
-					t.Fatal("write did not run with a transaction-local bootstrap")
+				if queries != tx || !tx.bootstrap || tx.sourceRevision != sourceRevision {
+					t.Fatal("write did not run with its transaction-local bootstrap and source revision")
 				}
 				return payload, nil
 			})
@@ -71,12 +73,18 @@ func TestGeometryWriteReceiptUsesTransactionResult(t *testing.T) {
 
 type geometryWriteTestTx struct {
 	sqlcgen.Querier
-	bootstrap bool
-	read      func(sqlcgen.GetWorkspaceGeometryWriteReceiptParams) (sqlcgen.GetWorkspaceGeometryWriteReceiptRow, error)
+	bootstrap      bool
+	sourceRevision string
+	read           func(sqlcgen.GetWorkspaceGeometryWriteReceiptParams) (sqlcgen.GetWorkspaceGeometryWriteReceiptRow, error)
 }
 
 func (tx *geometryWriteTestTx) EnableGeometryReceiptBootstrap(context.Context) error {
 	tx.bootstrap = true
+	return nil
+}
+
+func (tx *geometryWriteTestTx) SetGeometrySourceRevision(_ context.Context, digest string) error {
+	tx.sourceRevision = digest
 	return nil
 }
 

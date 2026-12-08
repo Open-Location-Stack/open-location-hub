@@ -22,9 +22,10 @@ func (q *Queries) EnableGeometryReceiptBootstrap(ctx context.Context) error {
 
 const getWorkspaceGeometryCommitReceipts = `-- name: GetWorkspaceGeometryCommitReceipts :many
 SELECT receipt.resource_kind, receipt.resource_id, receipt.geometry_revision,
-  receipt.geometry_deleted, receipt.geometry_payload_sha256, tombstone.geometry_tombstone_foreign_id
+  receipt.geometry_deleted, receipt.geometry_payload_sha256,
+  evidence.geometry_tombstone_foreign_id, evidence.geometry_source_revision_sha256
 FROM hub_geometry_commit_receipts AS receipt
-LEFT JOIN hub_geometry_tombstone_sources AS tombstone USING (workspace_id, resource_kind, resource_id)
+LEFT JOIN hub_geometry_source_evidence AS evidence USING (workspace_id, resource_kind, resource_id)
 WHERE receipt.workspace_id = $1
   AND ((receipt.resource_kind = 'zone' AND receipt.resource_id = ANY($2::text[]))
     OR (receipt.resource_kind = 'fence' AND receipt.resource_id = ANY($3::text[])))
@@ -38,12 +39,13 @@ type GetWorkspaceGeometryCommitReceiptsParams struct {
 }
 
 type GetWorkspaceGeometryCommitReceiptsRow struct {
-	ResourceKind               string
-	ResourceID                 string
-	GeometryRevision           pgtype.Int8
-	GeometryDeleted            pgtype.Bool
-	GeometryPayloadSha256      pgtype.Text
-	GeometryTombstoneForeignID pgtype.Text
+	ResourceKind                 string
+	ResourceID                   string
+	GeometryRevision             pgtype.Int8
+	GeometryDeleted              pgtype.Bool
+	GeometryPayloadSha256        pgtype.Text
+	GeometryTombstoneForeignID   pgtype.Text
+	GeometrySourceRevisionSha256 pgtype.Text
 }
 
 func (q *Queries) GetWorkspaceGeometryCommitReceipts(ctx context.Context, arg GetWorkspaceGeometryCommitReceiptsParams) ([]GetWorkspaceGeometryCommitReceiptsRow, error) {
@@ -62,6 +64,7 @@ func (q *Queries) GetWorkspaceGeometryCommitReceipts(ctx context.Context, arg Ge
 			&i.GeometryDeleted,
 			&i.GeometryPayloadSha256,
 			&i.GeometryTombstoneForeignID,
+			&i.GeometrySourceRevisionSha256,
 		); err != nil {
 			return nil, err
 		}
@@ -74,23 +77,27 @@ func (q *Queries) GetWorkspaceGeometryCommitReceipts(ctx context.Context, arg Ge
 }
 
 const getWorkspaceGeometryWriteReceipt = `-- name: GetWorkspaceGeometryWriteReceipt :one
-SELECT geometry_revision, geometry_payload_sha256
-FROM hub_geometry_commit_receipts
-WHERE workspace_id = $1
-  AND resource_kind = $2
-  AND resource_id = $3
-  AND geometry_revision > 0
-  AND geometry_deleted = $4::boolean
-  AND (geometry_deleted OR geometry_payload_sha256 =
-       encode(sha256(convert_to(($5::jsonb)::text, 'UTF8')), 'hex'))
+SELECT receipt.geometry_revision, receipt.geometry_payload_sha256
+FROM hub_geometry_commit_receipts AS receipt
+LEFT JOIN hub_geometry_source_evidence AS evidence USING (workspace_id, resource_kind, resource_id)
+WHERE receipt.workspace_id = $1
+  AND receipt.resource_kind = $2
+  AND receipt.resource_id = $3
+  AND receipt.geometry_revision > 0
+  AND receipt.geometry_deleted = $4::boolean
+  AND ($5::text IS NULL
+       OR evidence.geometry_source_revision_sha256 = $5)
+  AND (receipt.geometry_deleted OR receipt.geometry_payload_sha256 =
+       encode(sha256(convert_to(($6::jsonb)::text, 'UTF8')), 'hex'))
 `
 
 type GetWorkspaceGeometryWriteReceiptParams struct {
-	WorkspaceID  string
-	ResourceKind string
-	ResourceID   string
-	Deleted      bool
-	Payload      []byte
+	WorkspaceID            string
+	ResourceKind           string
+	ResourceID             string
+	Deleted                bool
+	ExpectedSourceRevision pgtype.Text
+	Payload                []byte
 }
 
 type GetWorkspaceGeometryWriteReceiptRow struct {
@@ -104,9 +111,19 @@ func (q *Queries) GetWorkspaceGeometryWriteReceipt(ctx context.Context, arg GetW
 		arg.ResourceKind,
 		arg.ResourceID,
 		arg.Deleted,
+		arg.ExpectedSourceRevision,
 		arg.Payload,
 	)
 	var i GetWorkspaceGeometryWriteReceiptRow
 	err := row.Scan(&i.GeometryRevision, &i.GeometryPayloadSha256)
 	return i, err
+}
+
+const setGeometrySourceRevision = `-- name: SetGeometrySourceRevision :exec
+SELECT set_config('open_location_hub.geometry_source_revision_sha256', $1::text, true)
+`
+
+func (q *Queries) SetGeometrySourceRevision(ctx context.Context, sourceRevisionSha256 string) error {
+	_, err := q.db.Exec(ctx, setGeometrySourceRevision, sourceRevisionSha256)
+	return err
 }

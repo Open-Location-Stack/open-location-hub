@@ -128,6 +128,7 @@ paths:
         Hub assigns the zone to the caller's trusted workspace.
       parameters:
       - $ref: '#/components/parameters/HeaderGeometryReceipt'
+      - $ref: '#/components/parameters/HeaderGeometrySourceRevision'
       requestBody:
         required: true
         content:
@@ -204,6 +205,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/HeaderGeometryReceipt'
       - $ref: '#/components/parameters/HeaderExpectedGeometryForeignId'
+      - $ref: '#/components/parameters/HeaderGeometrySourceRevision'
       requestBody:
         required: true
         content:
@@ -1082,6 +1084,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/QuerySubdivide'
       - $ref: '#/components/parameters/HeaderGeometryReceipt'
+      - $ref: '#/components/parameters/HeaderGeometrySourceRevision'
   /v2/fences/summary:
     get:
       tags: [fences]
@@ -1169,6 +1172,7 @@ paths:
       - $ref: '#/components/parameters/QuerySubdivide'
       - $ref: '#/components/parameters/HeaderGeometryReceipt'
       - $ref: '#/components/parameters/HeaderExpectedGeometryForeignId'
+      - $ref: '#/components/parameters/HeaderGeometrySourceRevision'
     delete:
       tags: [fences]
       operationId: deleteFence
@@ -1411,6 +1415,15 @@ components:
         type: string
         minLength: 1
         maxLength: 512
+    HeaderGeometrySourceRevision:
+      name: X-Hub-Geometry-Source-Revision-Sha256
+      in: header
+      description: >
+        Digest of the source version set observed by the authenticated Agent. Accepted only on
+        receipt-enabled POST or PUT. The Hub stores the opaque digest with the geometry commit.
+      schema:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
     ZoneId:
       in: path
       name: zoneId
@@ -1572,6 +1585,10 @@ components:
         source_foreign_id:
           type: string
           description: The last stored foreign_id for a deletion whose source identity was recorded.
+        source_revision_sha256:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: The Agent's recorded source revision digest for this current geometry commit, when supplied.
         payload_sha256:
           type: string
           pattern: '^[a-f0-9]{64}$'

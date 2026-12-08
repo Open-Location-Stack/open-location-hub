@@ -144,6 +144,14 @@ configuration outbox commit for the unchanged payload. A later write can
 supersede an earlier receipt. Use the batch readback to compare current
 revisions and digests.
 
+On receipt-enabled POST and PUT, the Agent can also send
+`X-Hub-Geometry-Source-Revision-Sha256` with its exact lowercase SHA-256
+source revision digest. The current batch receipt exposes it as
+`source_revision_sha256`. An identical protected PUT can record a new digest
+by committing a new configuration revision for the same geometry. An
+identical write without the header preserves prior evidence. A changed write
+without the header clears it. Deletion receipts omit this digest.
+
 ## Live WebSocket subscriptions
 
 Each workspace subscription binds to the verified token and expires with it.

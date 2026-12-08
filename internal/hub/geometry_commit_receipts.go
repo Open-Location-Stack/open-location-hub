@@ -17,8 +17,9 @@ const maxGeometryCommitReceipts = 64
 type geometryWriteReceiptKey struct{}
 
 type geometryWriteRequest struct {
-	receipt           *GeometryWriteReceipt
-	expectedForeignID string
+	receipt              *GeometryWriteReceipt
+	expectedForeignID    string
+	sourceRevisionSha256 string
 }
 
 // GeometryWriteReceipt records the exact configuration commit returned for a write.
@@ -28,10 +29,10 @@ type GeometryWriteReceipt struct {
 	Deleted       bool
 }
 
-// WithGeometryWriteReceipt requests a commit receipt and optionally pins the existing source.
-func WithGeometryWriteReceipt(ctx context.Context, expectedForeignID string) (context.Context, *GeometryWriteReceipt) {
+// WithGeometryWriteReceipt requests a commit receipt for the supplied source and revision, when given.
+func WithGeometryWriteReceipt(ctx context.Context, expectedForeignID, sourceRevisionSha256 string) (context.Context, *GeometryWriteReceipt) {
 	receipt := new(GeometryWriteReceipt)
-	request := geometryWriteRequest{receipt: receipt, expectedForeignID: expectedForeignID}
+	request := geometryWriteRequest{receipt: receipt, expectedForeignID: expectedForeignID, sourceRevisionSha256: sourceRevisionSha256}
 	return context.WithValue(ctx, geometryWriteReceiptKey{}, request), receipt
 }
 
@@ -65,6 +66,11 @@ func (s *Service) writeGeometryWithReceipt(ctx context.Context, kind string, id 
 				return err
 			}
 		}
+		if request.sourceRevisionSha256 != "" {
+			if err := queries.SetGeometrySourceRevision(ctx, request.sourceRevisionSha256); err != nil {
+				return err
+			}
+		}
 		payload, err := write(queries)
 		if errors.Is(err, pgx.ErrNoRows) && request.expectedForeignID != "" {
 			// The attempted DML took the configuration head lock. Verify the
@@ -75,7 +81,9 @@ func (s *Service) writeGeometryWithReceipt(ctx context.Context, kind string, id 
 			return err
 		}
 		row, err := queries.GetWorkspaceGeometryWriteReceipt(ctx, sqlcgen.GetWorkspaceGeometryWriteReceiptParams{
-			WorkspaceID: scope.WorkspaceID(), ResourceKind: kind, ResourceID: id.String(), Deleted: deleted, Payload: payload,
+			WorkspaceID: scope.WorkspaceID(), ResourceKind: kind, ResourceID: id.String(),
+			Deleted: deleted, Payload: payload,
+			ExpectedSourceRevision: pgtype.Text{String: request.sourceRevisionSha256, Valid: request.sourceRevisionSha256 != ""},
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return &HTTPError{Status: http.StatusConflict, Type: "conflict", Message: "exact geometry write receipt is unavailable"}
@@ -158,6 +166,9 @@ func (s *Service) GetGeometryConfigurationRevisions(ctx context.Context, params 
 			} else {
 				entry.State = gen.Current
 				entry.PayloadSha256 = &row.GeometryPayloadSha256.String
+				if row.GeometrySourceRevisionSha256.Valid {
+					entry.SourceRevisionSha256 = &row.GeometrySourceRevisionSha256.String
+				}
 			}
 		}
 		out = append(out, entry)

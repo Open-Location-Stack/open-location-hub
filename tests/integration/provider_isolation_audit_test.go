@@ -468,14 +468,18 @@ func TestDexProviderIsolation(t *testing.T) {
 		} {
 			t.Run(fixture.kind, func(t *testing.T) {
 				source := "formation:workspace-a:receipt-" + fixture.kind
+				sourceRevision := strings.Repeat("a", 64)
 				fixture.payload["foreign_id"] = source
 				write := func(method, path, token string, payload any, wantStatus int) (http.Header, []byte) {
 					t.Helper()
-					expected := source
+					expected, attestation := source, sourceRevision
 					if method == http.MethodPost {
 						expected = ""
 					}
-					status, headers, body := a.callWithGeometryReceipt(t, method, path, token, expected, payload)
+					if method == http.MethodDelete {
+						attestation = ""
+					}
+					status, headers, body := a.callWithGeometryReceipt(t, method, path, token, expected, attestation, payload)
 					if status != wantStatus {
 						t.Fatalf("%s %s: got %d, want %d: %s", method, path, status, wantStatus, body)
 					}
@@ -502,17 +506,28 @@ func TestDexProviderIsolation(t *testing.T) {
 				if len(digest) != 64 || same.Get("X-Hub-Geometry-Payload-Sha256") != digest || readRevision(same) != readRevision(created) {
 					t.Fatal("the idempotent write did not retain the exact recorded revision and digest")
 				}
+				sourceRevision = strings.Repeat("b", 64)
+				attested, _ := write(http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusNoContent)
+				if attested.Get("X-Hub-Geometry-Payload-Sha256") != digest || readRevision(attested) <= readRevision(same) {
+					t.Fatal("new source attestation did not get a fresh revision for the same payload")
+				}
+				repeated, _ := write(http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusNoContent)
+				if readRevision(repeated) != readRevision(attested) {
+					t.Fatal("repeating the same source attestation advanced the revision")
+				}
 
 				fixture.payload["name"] = "Receipt test update"
 				updated, _ := write(http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusNoContent)
 				revision := readRevision(updated)
 				digestUpdated := updated.Get("X-Hub-Geometry-Payload-Sha256")
+				a.status(t, http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusNoContent)
 				lookup := "/v2/geometry/configuration-revisions?" + fixture.kind + "_id=" + item.ID.String()
 				status, current := a.call(t, http.MethodGet, lookup, suite.readerToken, nil)
 				var receipts []gen.GeometryConfigurationRevision
 				if err := json.Unmarshal(current, &receipts); err != nil || status != http.StatusOK || len(receipts) != 1 ||
 					receipts[0].Revision == nil || *receipts[0].Revision != revision || receipts[0].PayloadSha256 == nil ||
-					*receipts[0].PayloadSha256 != digestUpdated || revision <= readRevision(created) || digestUpdated == digest {
+					*receipts[0].PayloadSha256 != digestUpdated || revision <= readRevision(attested) || digestUpdated == digest ||
+					receipts[0].SourceRevisionSha256 == nil || *receipts[0].SourceRevisionSha256 != sourceRevision {
 					t.Fatalf("updated write receipt disagrees with scoped readback: %s (%v)", current, err)
 				}
 				foreign, _ := write(http.MethodPut, fixture.collection+"/"+fixture.foreignID, suite.readerToken, fixture.payload, http.StatusNotFound)
@@ -521,6 +536,12 @@ func TestDexProviderIsolation(t *testing.T) {
 				fixture.payload["foreign_id"] = replacement
 				write(http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusBadRequest)
 				a.status(t, http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusNoContent)
+				status, current = a.call(t, http.MethodGet, lookup, suite.readerToken, nil)
+				receipts = nil
+				if err := json.Unmarshal(current, &receipts); err != nil || status != http.StatusOK || len(receipts) != 1 ||
+					receipts[0].SourceRevisionSha256 != nil {
+					t.Fatalf("ordinary changed write retained source attestation: %s (%v)", current, err)
+				}
 				fixture.payload["foreign_id"] = source
 				staleUpdate, _ := write(http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusPreconditionFailed)
 				staleDelete, _ := write(http.MethodDelete, path, suite.readerToken, nil, http.StatusPreconditionFailed)
@@ -536,7 +557,8 @@ func TestDexProviderIsolation(t *testing.T) {
 				status, tombstone := a.call(t, http.MethodGet, lookup, suite.readerToken, nil)
 				var deletions []gen.GeometryConfigurationRevision
 				if err := json.Unmarshal(tombstone, &deletions); err != nil || status != http.StatusOK || len(deletions) != 1 ||
-					deletions[0].State != gen.Deleted || deletions[0].SourceForeignId == nil || *deletions[0].SourceForeignId != replacement {
+					deletions[0].State != gen.Deleted || deletions[0].SourceForeignId == nil || *deletions[0].SourceForeignId != replacement ||
+					deletions[0].SourceRevisionSha256 != nil {
 					t.Fatalf("deleted write did not retain the exact source identity: %s (%v)", tombstone, err)
 				}
 			})
@@ -637,7 +659,7 @@ func (a *providerIsolationAudit) status(t *testing.T, method, path, token string
 	}
 }
 
-func (a *providerIsolationAudit) callWithGeometryReceipt(t *testing.T, method, path, token, expected string, body any) (int, http.Header, []byte) {
+func (a *providerIsolationAudit) callWithGeometryReceipt(t *testing.T, method, path, token, expected, sourceRevision string, body any) (int, http.Header, []byte) {
 	t.Helper()
 	var raw []byte
 	if body != nil {
@@ -656,6 +678,9 @@ func (a *providerIsolationAudit) callWithGeometryReceipt(t *testing.T, method, p
 	req.Header.Set("X-Hub-Geometry-Receipt", "true")
 	if expected != "" {
 		req.Header.Set("X-Hub-Geometry-Expected-Foreign-Id", expected)
+	}
+	if sourceRevision != "" {
+		req.Header.Set("X-Hub-Geometry-Source-Revision-Sha256", sourceRevision)
 	}
 	response, err := http.DefaultClient.Do(req)
 	if err != nil {

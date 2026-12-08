@@ -52,6 +52,7 @@ type Querier interface {
 	PruneHubConfigRevisions(ctx context.Context, arg PruneHubConfigRevisionsParams) (int64, error)
 	ResolveUnscopedZoneID(ctx context.Context, arg ResolveUnscopedZoneIDParams) (pgtype.UUID, error)
 	ResolveWorkspaceZoneID(ctx context.Context, arg ResolveWorkspaceZoneIDParams) (pgtype.UUID, error)
+	SetGeometrySourceRevision(ctx context.Context, sourceRevisionSha256 string) error
 	UpdateFence(ctx context.Context, arg UpdateFenceParams) (Fence, error)
 	UpdateFenceWithOwner(ctx context.Context, arg UpdateFenceWithOwnerParams) (Fence, error)
 	UpdateHubMetadata(ctx context.Context, arg UpdateHubMetadataParams) (HubMetadatum, error)

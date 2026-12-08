@@ -17,6 +17,7 @@ func (h *Handler) writeGeometry(w http.ResponseWriter, r *http.Request, status i
 	ctx := r.Context()
 	var receipt *hub.GeometryWriteReceipt
 	expected := r.Header.Values("X-Hub-Geometry-Expected-Foreign-Id")
+	sourceRevisions := r.Header.Values("X-Hub-Geometry-Source-Revision-Sha256")
 	if values := r.Header.Values("X-Hub-Geometry-Receipt"); len(values) != 0 {
 		if len(values) != 1 || values[0] != "true" {
 			writeJSONOrError(w, nil, badRequestError("X-Hub-Geometry-Receipt must be true", nil), 0)
@@ -41,10 +42,19 @@ func (h *Handler) writeGeometry(w http.ResponseWriter, r *http.Request, status i
 			writeJSONOrError(w, nil, badRequestError("an expected foreign ID is only supported for geometry PUT or DELETE", nil), 0)
 			return
 		}
-		ctx, receipt = hub.WithGeometryWriteReceipt(ctx, source)
+		var sourceRevision string
+		if len(sourceRevisions) != 0 {
+			if (r.Method != http.MethodPost && r.Method != http.MethodPut) ||
+				len(sourceRevisions) != 1 || !validGeometrySourceRevision(sourceRevisions[0]) {
+				writeJSONOrError(w, nil, badRequestError("a geometry source revision must be one lowercase SHA-256 digest on a receipt-enabled POST or PUT", nil), 0)
+				return
+			}
+			sourceRevision = sourceRevisions[0]
+		}
+		ctx, receipt = hub.WithGeometryWriteReceipt(ctx, source, sourceRevision)
 		w.Header().Set("Cache-Control", "no-store")
-	} else if len(expected) != 0 {
-		writeJSONOrError(w, nil, badRequestError("an expected foreign ID requires a geometry write receipt", nil), 0)
+	} else if len(expected) != 0 || len(sourceRevisions) != 0 {
+		writeJSONOrError(w, nil, badRequestError("an expected foreign ID or source revision requires a geometry write receipt", nil), 0)
 		return
 	}
 
@@ -72,4 +82,10 @@ func (h *Handler) writeGeometry(w http.ResponseWriter, r *http.Request, status i
 func validGeometrySource(source string) bool {
 	return source != "" && len(source) <= 512 && strings.TrimSpace(source) == source &&
 		utf8.ValidString(source) && strings.IndexFunc(source, unicode.IsControl) < 0
+}
+
+func validGeometrySourceRevision(digest string) bool {
+	return len(digest) == 64 && strings.IndexFunc(digest, func(digit rune) bool {
+		return (digit < '0' || digit > '9') && (digit < 'a' || digit > 'f')
+	}) < 0
 }
