@@ -9,12 +9,14 @@ import (
 )
 
 type Fence struct {
-	ID        pgtype.UUID
-	Name      pgtype.Text
-	ForeignID pgtype.Text
-	Payload   []byte
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID          pgtype.UUID
+	Name        pgtype.Text
+	ForeignID   pgtype.Text
+	Payload     []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	WorkspaceID pgtype.Text
+	ZoneRef     pgtype.UUID
 }
 
 type HubConfigChange struct {
@@ -53,29 +55,38 @@ type HubMetadatum struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type HubResourceOwnershipClaim struct {
+	ResourceKind string
+	ResourceID   string
+	WorkspaceID  string
+}
+
 type Provider struct {
-	ID        string
-	Type      string
-	Name      pgtype.Text
-	Payload   []byte
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID          string
+	Type        string
+	Name        pgtype.Text
+	Payload     []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	WorkspaceID pgtype.Text
 }
 
 type Trackable struct {
-	ID        pgtype.UUID
-	Type      string
-	Name      pgtype.Text
-	Payload   []byte
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID          pgtype.UUID
+	Type        string
+	Name        pgtype.Text
+	Payload     []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	WorkspaceID pgtype.Text
 }
 
 type Zone struct {
-	ID        pgtype.UUID
-	Type      string
-	ForeignID pgtype.Text
-	Payload   []byte
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID          pgtype.UUID
+	Type        string
+	ForeignID   pgtype.Text
+	Payload     []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	WorkspaceID pgtype.Text
 }
