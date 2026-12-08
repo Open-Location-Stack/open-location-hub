@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -376,7 +377,7 @@ func (s *Service) CreateZone(ctx context.Context, body json.RawMessage) (gen.Zon
 	zone, err = decodePayload[gen.Zone](row.Payload)
 	if err == nil {
 		if cache := s.metadataCache(); cache != nil {
-			cache.UpsertZone(zone, payloadSignature(row.Payload))
+			cache.UpsertZone(zone, payloadSignature(row.Payload), row.WorkspaceID.Valid)
 		}
 		s.invalidateZoneTransform(zone.Id.String())
 		s.emitMetadataChange(MetadataChange{
@@ -432,7 +433,7 @@ func (s *Service) UpdateZone(ctx context.Context, id openapi_types.UUID, body js
 	zone, err = decodePayload[gen.Zone](row.Payload)
 	if err == nil {
 		if cache := s.metadataCache(); cache != nil {
-			cache.UpsertZone(zone, payloadSignature(row.Payload))
+			cache.UpsertZone(zone, payloadSignature(row.Payload), row.WorkspaceID.Valid)
 		}
 		s.invalidateZoneTransform(zone.Id.String())
 		s.emitMetadataChange(MetadataChange{
@@ -1455,13 +1456,13 @@ func (s *Service) locationFromProximity(ctx context.Context, proximity gen.Proxi
 	defer func() {
 		s.telemetry().RecordMachineEvaluation(ctx, "proximity_hysteresis", "observation", "live", outcome, time.Since(start), err)
 	}()
-	zones, err := s.ListZones(ctx)
+	zone, err := s.zoneForLocationSource(ctx, gen.Location{Source: proximity.Source})
 	if err != nil {
 		return gen.Location{}, err
 	}
 	now := s.now()
 	policyDefaults := s.defaultProximityResolutionPolicy()
-	candidate, err := resolveProximityCandidate(proximity, zones, policyDefaults)
+	candidate, err := resolveProximityCandidate(proximity, []gen.Zone{zone}, policyDefaults)
 	if err != nil {
 		return gen.Location{}, err
 	}
@@ -1470,7 +1471,10 @@ func (s *Service) locationFromProximity(ctx context.Context, proximity gen.Proxi
 	if err != nil {
 		return gen.Location{}, err
 	}
-	currentZone := findZoneByID(zones, state.ResolvedZoneID)
+	currentZone, err := s.proximityStateZone(ctx, state.ResolvedZoneID)
+	if err != nil {
+		return gen.Location{}, err
+	}
 	resolution, clearState, err := resolveProximity(proximity, candidate, currentZone, state, policyDefaults, now)
 	if err != nil {
 		return gen.Location{}, err
@@ -1518,6 +1522,22 @@ func (s *Service) storeProximityState(ctx context.Context, key string, state pro
 	_ = ctx
 	s.processingState().SetProximityState(key, state, ttl)
 	return nil
+}
+
+func (s *Service) proximityStateZone(ctx context.Context, id string) (*gen.Zone, error) {
+	zoneID, err := uuid.Parse(id)
+	if err != nil {
+		return nil, nil
+	}
+	zone, err := s.GetZone(ctx, zoneID)
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) && httpErr.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &zone, nil
 }
 
 func resolveProximityCandidate(proximity gen.Proximity, zones []gen.Zone, defaults proximityResolutionPolicy) (resolvedProximity, error) {
@@ -2029,19 +2049,18 @@ func (s *Service) zoneForLocationSource(ctx context.Context, location gen.Locati
 		}
 		return gen.Zone{}, badRequest("location source did not match a known zone id or foreign_id")
 	}
-	zones, err := s.ListZones(ctx)
+	params := sqlcgen.ResolveUnscopedZoneIDParams{Reference: textParam(&location.Source)}
+	if zoneID, err := uuid.Parse(location.Source); err == nil && zoneID.String() == location.Source {
+		params.ZoneID = uuidParam(zoneID)
+	}
+	id, err := s.queries.ResolveUnscopedZoneID(ctx, params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return gen.Zone{}, badRequest("location source did not match a known zone id or foreign_id")
+	}
 	if err != nil {
 		return gen.Zone{}, err
 	}
-	for _, zone := range zones {
-		if zone.Id.String() == location.Source {
-			return zone, nil
-		}
-		if zone.ForeignId != nil && *zone.ForeignId == location.Source {
-			return zone, nil
-		}
-	}
-	return gen.Zone{}, badRequest("location source did not match a known zone id or foreign_id")
+	return s.GetZone(ctx, uuid.UUID(id.Bytes))
 }
 
 func (s *Service) invalidateZoneTransform(zoneID string) {
@@ -3423,16 +3442,6 @@ func isProximityZoneType(zoneType string) bool {
 	default:
 		return false
 	}
-}
-
-func findZoneByID(zones []gen.Zone, id string) *gen.Zone {
-	for _, zone := range zones {
-		if zone.Id.String() == id {
-			z := zone
-			return &z
-		}
-	}
-	return nil
 }
 
 func proximityConfidence(props *gen.ExtensionProperties) (float64, bool) {

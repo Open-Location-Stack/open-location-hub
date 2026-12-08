@@ -47,6 +47,7 @@ type Querier interface {
 	LockNextHubConfigRevision(ctx context.Context) (LockNextHubConfigRevisionRow, error)
 	MarkHubConfigPublished(ctx context.Context, revision int64) error
 	PruneHubConfigRevisions(ctx context.Context, arg PruneHubConfigRevisionsParams) (int64, error)
+	ResolveUnscopedZoneID(ctx context.Context, arg ResolveUnscopedZoneIDParams) (pgtype.UUID, error)
 	ResolveWorkspaceZoneID(ctx context.Context, arg ResolveWorkspaceZoneIDParams) (pgtype.UUID, error)
 	UpdateFence(ctx context.Context, arg UpdateFenceParams) (Fence, error)
 	UpdateFenceWithOwner(ctx context.Context, arg UpdateFenceWithOwnerParams) (Fence, error)

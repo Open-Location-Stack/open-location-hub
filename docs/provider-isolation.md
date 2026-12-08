@@ -83,6 +83,14 @@ fences before removing the zone they reference. Legacy geometry
 with no owner is visible through unscoped operations. The zone transform and
 zone-derived fence routes apply the workspace check to the requested zone.
 
+Two workspace zones can share a partner's `foreign_id` and retain distinct
+canonical UUIDs. The signed Dex audit includes two overlapping calibrations
+with the same alias. Each workspace submits a local observation through its
+own provider and verifies the geographic result against its own calibration.
+Unscoped source lookup accepts an exact zone UUID or an unowned zone's
+`foreign_id`. Legacy installations keep a single alias namespace for unowned
+geometry.
+
 ## Live WebSocket subscriptions
 
 Each workspace subscription binds to the verified token and expires with it.

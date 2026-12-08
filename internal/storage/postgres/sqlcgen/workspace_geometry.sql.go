@@ -178,10 +178,30 @@ func (q *Queries) ListWorkspaceZones(ctx context.Context, workspaceID pgtype.Tex
 	return items, nil
 }
 
+const resolveUnscopedZoneID = `-- name: ResolveUnscopedZoneID :one
+SELECT id FROM zones
+WHERE id = $1
+   OR (workspace_id IS NULL AND foreign_id <> '' AND foreign_id = $2)
+ORDER BY (id = $1) DESC NULLS LAST
+LIMIT 1
+`
+
+type ResolveUnscopedZoneIDParams struct {
+	ZoneID    pgtype.UUID
+	Reference pgtype.Text
+}
+
+func (q *Queries) ResolveUnscopedZoneID(ctx context.Context, arg ResolveUnscopedZoneIDParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, resolveUnscopedZoneID, arg.ZoneID, arg.Reference)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const resolveWorkspaceZoneID = `-- name: ResolveWorkspaceZoneID :one
 SELECT id FROM zones
 WHERE workspace_id = $1
-  AND (id = $2 OR foreign_id = $3)
+  AND (id = $2 OR (foreign_id <> '' AND foreign_id = $3))
 ORDER BY (id = $2) DESC NULLS LAST
 LIMIT 1
 `

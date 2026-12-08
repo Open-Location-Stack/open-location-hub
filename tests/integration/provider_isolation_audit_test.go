@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/mqtt"
 	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
 	"github.com/golang-jwt/jwt/v5"
@@ -427,6 +428,59 @@ func TestDexProviderIsolation(t *testing.T) {
 		}, http.StatusOK)
 		if a.waitMotionLongitude(t, auditTrackableA, 13.002, 2*time.Second) {
 			t.Error("reprocessing the workspace provider moved the first asset to the second asset's latest position")
+		}
+	})
+	t.Run("shared_partner_source_projects_in_each_workspace", func(t *testing.T) {
+		const alias = "partner-shared-source"
+		const latitude = 52.0
+		parties := []struct {
+			provider  string
+			token     string
+			longitude float64
+			zoneID    uuid.UUID
+		}{
+			{provider: auditProviderA, token: suite.readerToken, longitude: 13},
+			{provider: auditProviderB, token: suite.ownerToken, longitude: 13.00005},
+		}
+		for i := range parties {
+			party := &parties[i]
+			payload := georeferencedZonePayload(latitude, party.longitude, false)
+			payload["name"] = party.provider + " calibration"
+			payload["foreign_id"] = alias
+			status, body := a.call(t, http.MethodPost, "/v2/zones", party.token, payload)
+			var zone gen.Zone
+			if err := json.Unmarshal(body, &zone); err != nil || status != http.StatusCreated || zone.Id == uuid.Nil {
+				t.Fatalf("create %s calibration: status=%d body=%s error=%v", party.provider, status, body, err)
+			}
+			party.zoneID = zone.Id
+			a.status(t, http.MethodPost, "/v2/zones", party.token, payload, http.StatusConflict)
+		}
+		if parties[0].zoneID == parties[1].zoneID {
+			t.Fatal("two workspace calibrations received the same canonical UUID")
+		}
+		for _, party := range parties {
+			locationPath := "/v2/providers/" + party.provider + "/location"
+			location := auditLocation(party.provider, alias, t.Name())
+			location["provider_type"] = "uwb"
+			location["crs"] = "local"
+			location["position"] = pointPayload(0, 0)
+			a.status(t, http.MethodPut, locationPath, party.token, location, http.StatusNoContent)
+
+			status, body := a.call(t, http.MethodGet, locationPath+"?crs=EPSG:4326", party.token, nil)
+			var got gen.Location
+			if err := json.Unmarshal(body, &got); err != nil || status != http.StatusOK || got.Crs == nil || *got.Crs != "EPSG:4326" || got.Source != alias {
+				t.Fatalf("project %s location: status=%d body=%s error=%v", party.provider, status, body, err)
+			}
+			want := gen.Point{Type: "Point"}
+			if err := want.Coordinates.FromGeoJsonPosition2D(gen.GeoJsonPosition2D{party.longitude, latitude}); err != nil {
+				t.Fatal(err)
+			}
+			assertPointClose(t, want, got.Position, 0.000001)
+
+			a.status(t, http.MethodPut, locationPath, suite.adminToken, location, http.StatusBadRequest)
+			location["source"] = party.zoneID.String()
+			a.status(t, http.MethodGet, "/v2/zones/"+party.zoneID.String(), suite.adminToken, nil, http.StatusOK)
+			a.status(t, http.MethodPut, locationPath, suite.adminToken, location, http.StatusNoContent)
 		}
 	})
 }

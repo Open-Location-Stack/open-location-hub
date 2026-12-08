@@ -53,6 +53,36 @@ func TestNewMetadataCacheBuildsIndexes(t *testing.T) {
 	}
 }
 
+func TestMetadataCacheSourceLookupKeepsOwnedAliasesPrivate(t *testing.T) {
+	t.Parallel()
+
+	const sharedAlias = "partner-source"
+	ownedA := testZoneWithForeignID(t, uuid.New(), "uwb", sharedAlias, [2]float64{1, 2}, nil, nil)
+	ownedB := testZoneWithForeignID(t, uuid.New(), "uwb", sharedAlias, [2]float64{1, 2}, nil, nil)
+	legacy := testZoneWithForeignID(t, uuid.New(), "uwb", sharedAlias, [2]float64{1, 2}, nil, nil)
+	cache := &MetadataCache{}
+	cache.publish(newMetadataSnapshot([]zoneRecord{
+		{Zone: ownedA, Owned: true},
+		{Zone: ownedB, Owned: true},
+	}, nil, nil, nil))
+
+	if _, ok := cache.ZoneBySource(sharedAlias); ok {
+		t.Fatal("unscoped lookup resolved an owned alias")
+	}
+	if zone, ok := cache.ZoneBySource(ownedA.Id.String()); !ok || zone.Id != ownedA.Id {
+		t.Fatal("unscoped lookup did not resolve the exact owned UUID")
+	}
+	cache.UpsertZone(legacy, "", false)
+	cache.UpsertZone(ownedB, "", true)
+	if zone, ok := cache.ZoneBySource(sharedAlias); !ok || zone.Id != legacy.Id {
+		t.Fatal("unscoped lookup did not resolve the legacy alias")
+	}
+	cache.UpsertZone(legacy, "", true)
+	if _, ok := cache.ZoneBySource(sharedAlias); ok {
+		t.Fatal("unscoped lookup kept a previously unowned alias after adoption")
+	}
+}
+
 func TestMetadataCacheFenceCandidatesMatchLocalZoneScope(t *testing.T) {
 	t.Parallel()
 

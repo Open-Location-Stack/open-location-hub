@@ -24,7 +24,14 @@ RETURNING workspace_id;
 -- name: ResolveWorkspaceZoneID :one
 SELECT id FROM zones
 WHERE workspace_id = sqlc.arg(workspace_id)
-  AND (id = sqlc.narg(zone_id) OR foreign_id = sqlc.arg(reference))
+  AND (id = sqlc.narg(zone_id) OR (foreign_id <> '' AND foreign_id = sqlc.arg(reference)))
+ORDER BY (id = sqlc.narg(zone_id)) DESC NULLS LAST
+LIMIT 1;
+
+-- name: ResolveUnscopedZoneID :one
+SELECT id FROM zones
+WHERE id = sqlc.narg(zone_id)
+   OR (workspace_id IS NULL AND foreign_id <> '' AND foreign_id = sqlc.arg(reference))
 ORDER BY (id = sqlc.narg(zone_id)) DESC NULLS LAST
 LIMIT 1;
 

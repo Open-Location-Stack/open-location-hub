@@ -60,7 +60,10 @@ When the threshold is positive, a proximity observation must include a
 confidence value that meets it. The resolved location uses the zone's
 configured position and floor.
 
-Nonempty zone `foreign_id` values are unique (published section 7.7). Migration
-00003 enforces this in PostgreSQL; existing duplicates must be resolved before
-upgrading. Complete proximity zone positions use longitude/latitude and their
-radius must be nonnegative.
+Nonempty zone `foreign_id` values are unique within each workspace and within
+the separate namespace for unowned legacy zones. A dedicated Hub using
+unowned zones retains the uniqueness in OMLOX section 7.7. Migration 00007
+enforces both namespaces in PostgreSQL, and zone UUIDs remain globally unique.
+Resolve any reused aliases before rolling back to global alias uniqueness.
+Complete proximity zone positions use longitude/latitude and their radius must
+be nonnegative.

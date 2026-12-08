@@ -1561,7 +1561,8 @@ components:
             time-sortable.
         foreign_id:
           type: string
-          description: External identifier from an upstream system.
+          description: External identifier from an upstream system. Nonempty values are unique within each
+            workspace and within the separate legacy namespace for unowned zones.
         position:
           $ref: '#/components/schemas/Point'
         radius:
@@ -1660,7 +1661,8 @@ components:
           description: If omitted on create, the hub generates a time-sortable UUIDv7.
         foreign_id:
           type: string
-          description: External identifier from an upstream system.
+          description: External identifier from an upstream system. Nonempty values are unique within each
+            workspace and within the separate legacy namespace for unowned zones.
         position:
           $ref: '#/components/schemas/Point'
         radius:
@@ -1881,7 +1883,9 @@ components:
           $ref: '#/components/schemas/Point'
         source:
           type: string
-          description: Source locator or sensor identifier that produced the observation.
+          description: Source locator or sensor identifier that produced the observation. When the source
+            must identify a zone, a workspace caller can use a UUID or foreign ID from its workspace.
+            An unscoped call can use an exact zone UUID or an unowned zone's foreign ID.
         provider_type:
           x-go-type: string
           type: string
@@ -1959,7 +1963,8 @@ components:
       properties:
         source:
           type: string
-          description: Source locator or sensor identifier that produced the observation.
+          description: Source proximity-zone UUID or foreign ID. An unscoped call resolves foreign IDs
+            only for unowned zones.
         provider_type:
           x-go-type: string
           type: string

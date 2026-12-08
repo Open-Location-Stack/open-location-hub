@@ -21,6 +21,7 @@ type FenceCatalog struct {
 }
 
 // NewFenceCatalog builds a spatial index from one committed configuration.
+// Zones must already belong to a single workspace or the legacy catalog.
 func NewFenceCatalog(zones []gen.Zone, fences []gen.Fence) *FenceCatalog {
 	zoneRows := make([]zoneRecord, 0, len(zones))
 	fenceRows := make([]fenceRecord, 0, len(fences))

@@ -709,7 +709,7 @@ type Location struct {
 	// ProviderType Provider technology or implementation type.
 	ProviderType string `json:"provider_type"`
 
-	// Source Source locator or sensor identifier that produced the observation.
+	// Source Source locator or sensor identifier that produced the observation. When the source must identify a zone, a workspace caller can use a UUID or foreign ID from its workspace. An unscoped call can use an exact zone UUID or an unowned zone's foreign ID.
 	Source string `json:"source"`
 
 	// Speed Estimated speed in meters per second. Derived hub outputs may also populate this from normalized track movement.
@@ -825,7 +825,7 @@ type Proximity struct {
 	// ProviderType Provider technology or implementation type.
 	ProviderType string `json:"provider_type"`
 
-	// Source Source locator or sensor identifier that produced the observation.
+	// Source Source proximity-zone UUID or foreign ID. An unscoped call resolves foreign IDs only for unowned zones.
 	Source string `json:"source"`
 
 	// TimestampGenerated Timestamp when the provider generated the observation.
@@ -978,7 +978,7 @@ type Zone struct {
 	// Floor Optional floor number or level indicator.
 	Floor *float64 `json:"floor,omitempty"`
 
-	// ForeignId External identifier from an upstream system.
+	// ForeignId External identifier from an upstream system. Nonempty values are unique within each workspace and within the separate legacy namespace for unowned zones.
 	ForeignId *string `json:"foreign_id,omitempty"`
 
 	// GroundControlPoints Alternating WGS84 [longitude, latitude] and local [x, y] coordinate pairs. Complete non-proximity zones require at least four mappings (eight arrays). Proximity and incomplete zones must omit this field.
@@ -1022,7 +1022,7 @@ type ZoneWrite struct {
 	Description *string  `json:"description,omitempty"`
 	Floor       *float64 `json:"floor,omitempty"`
 
-	// ForeignId External identifier from an upstream system.
+	// ForeignId External identifier from an upstream system. Nonempty values are unique within each workspace and within the separate legacy namespace for unowned zones.
 	ForeignId *string `json:"foreign_id,omitempty"`
 
 	// GroundControlPoints Alternating WGS84 [longitude, latitude] and local [x, y] coordinate pairs. Complete non-proximity zones require at least four mappings (eight arrays). Proximity and incomplete zones must omit this field.

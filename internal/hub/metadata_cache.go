@@ -111,7 +111,7 @@ func loadZones(ctx context.Context, queries sqlcgen.Querier) ([]zoneRecord, erro
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, zoneRecord{Zone: item, Signature: payloadSignature(row.Payload)})
+		out = append(out, zoneRecord{Zone: item, Signature: payloadSignature(row.Payload), Owned: row.WorkspaceID.Valid})
 	}
 	return out, nil
 }
@@ -167,6 +167,7 @@ func loadProviders(ctx context.Context, queries sqlcgen.Querier) ([]providerReco
 type zoneRecord struct {
 	Zone      gen.Zone
 	Signature string
+	Owned     bool
 }
 
 type fenceRecord struct {
@@ -206,7 +207,7 @@ func newMetadataSnapshot(zones []zoneRecord, fences []fenceRecord, trackables []
 		item := record.Zone
 		snapshot.zones = append(snapshot.zones, item)
 		snapshot.zonesByID[item.Id.String()] = item
-		if item.ForeignId != nil && *item.ForeignId != "" {
+		if !record.Owned && item.ForeignId != nil && *item.ForeignId != "" {
 			snapshot.zonesByForeignID[*item.ForeignId] = item
 		}
 		snapshot.zoneSignatures[item.Id.String()] = record.Signature
@@ -309,13 +310,10 @@ func (c *MetadataCache) ZoneByID(id string) (gen.Zone, bool) {
 	return item, ok
 }
 
+// ZoneBySource resolves canonical UUIDs and the foreign IDs visible in this snapshot.
 func (c *MetadataCache) ZoneBySource(source string) (gen.Zone, bool) {
 	snapshot := c.current()
-	if item, ok := snapshot.zonesByID[source]; ok {
-		return item, true
-	}
-	item, ok := snapshot.zonesByForeignID[source]
-	return item, ok
+	return snapshot.zoneBySource(source)
 }
 
 func (c *MetadataCache) FenceByID(id string) (gen.Fence, bool) {
@@ -347,7 +345,8 @@ func (c *MetadataCache) ProviderByID(id string) (gen.LocationProvider, bool) {
 	return item, ok
 }
 
-func (c *MetadataCache) UpsertZone(item gen.Zone, signature string) {
+// UpsertZone updates the canonical zone and indexes its alias only for legacy unowned metadata.
+func (c *MetadataCache) UpsertZone(item gen.Zone, signature string, owned bool) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	next := c.current()
@@ -361,7 +360,7 @@ func (c *MetadataCache) UpsertZone(item gen.Zone, signature string) {
 			delete(next.zonesByForeignID, key)
 		}
 	}
-	if item.ForeignId != nil && *item.ForeignId != "" {
+	if !owned && item.ForeignId != nil && *item.ForeignId != "" {
 		next.zonesByForeignID[*item.ForeignId] = item
 	}
 	next.zoneSignatures[item.Id.String()] = signature
@@ -727,26 +726,27 @@ func (s metadataSnapshot) fenceCandidatesWithRadius(location gen.Location, radiu
 func (s metadataSnapshot) locationFenceScopeKey(location gen.Location) (string, bool, error) {
 	crs := strings.TrimSpace(locationCRS(location))
 	if crs == "" {
-		zone, ok := s.zonesByID[location.Source]
-		if !ok {
-			zone, ok = s.zonesByForeignID[location.Source]
-		}
-		if ok {
+		if zone, ok := s.zoneBySource(location.Source); ok {
 			return fmt.Sprintf("local:%s", zone.Id.String()), true, nil
 		}
 		return "crs:EPSG:4326", true, nil
 	}
 	if crs == "local" {
-		zone, ok := s.zonesByID[location.Source]
-		if !ok {
-			zone, ok = s.zonesByForeignID[location.Source]
-		}
+		zone, ok := s.zoneBySource(location.Source)
 		if !ok {
 			return "", false, nil
 		}
 		return fmt.Sprintf("local:%s", zone.Id.String()), true, nil
 	}
 	return "crs:" + crs, true, nil
+}
+
+func (s metadataSnapshot) zoneBySource(source string) (gen.Zone, bool) {
+	if zone, ok := s.zonesByID[source]; ok {
+		return zone, true
+	}
+	zone, ok := s.zonesByForeignID[source]
+	return zone, ok
 }
 
 func fenceScopeKey(fence gen.Fence) (string, bool) {

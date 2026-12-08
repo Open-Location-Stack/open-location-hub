@@ -45,7 +45,9 @@ Optional (selected):
 
 Omitted `timestamp_generated` is set to hub UTC time. Omitted `floor` inherits
 from the source zone, or defaults to zero. Omitted `crs` means `local`, and omitted
-`elevation_ref` means `floor`. Local input must resolve its source by zone ID or
-unique `foreign_id`; an unknown local source is rejected. An incomplete known
-zone permits native local delivery while geographic projection is unavailable.
+`elevation_ref` means `floor`. A workspace caller's local input must reference
+a zone UUID or exact `foreign_id` in the bound workspace. Unscoped input can use
+an exact zone UUID or an unowned zone's `foreign_id`. When both match, the UUID
+takes precedence. The Hub rejects an unresolved local source. An incomplete
+known zone permits native local delivery while geographic projection is unavailable.
 Supported named projections are WGS84, all northern/southern UTM zones, and UPS.
