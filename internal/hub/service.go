@@ -870,17 +870,7 @@ func (s *Service) ListTrackableLocations(ctx context.Context, id openapi_types.U
 	if err != nil {
 		return nil, err
 	}
-	providerSet := make(map[string]struct{}, len(stringSliceValue(trackable.LocationProviders)))
-	for _, providerID := range stringSliceValue(trackable.LocationProviders) {
-		providerSet[providerID] = struct{}{}
-	}
-	locations := s.processingState().ListLatestLocations()
-	filtered := make([]gen.Location, 0, len(locations))
-	for _, location := range locations {
-		if _, ok := providerSet[location.ProviderId]; ok || locationAssociatedWithTrackable(location, id.String()) {
-			filtered = append(filtered, location)
-		}
-	}
+	filtered := s.processingState().listTrackableLocationCandidates(trackable)
 	sort.Slice(filtered, func(i, j int) bool {
 		return locationTime(filtered[i]).After(locationTime(filtered[j]))
 	})
@@ -1409,7 +1399,7 @@ func (s *Service) recordLocation(ctx context.Context, location gen.Location, ttl
 	}
 	s.telemetry().RecordIngestRecord(ctx, "location", "accepted")
 	if !s.processingState().SetLatestLocation(latestLocationKey(location.ProviderId, location.Source), location, ttl) {
-		return nil
+		return s.processAssociatedTrackableCandidates(ctx, location)
 	}
 	if s.nativeQueue != nil {
 		s.nativeQueue.Submit(derivedLocationWork{Context: ctx, Location: location, EnqueuedAt: time.Now()})
@@ -1473,15 +1463,20 @@ func (s *Service) processDecisionLocationStage(stageCtx context.Context, span ot
 		span.RecordError(err)
 		return err
 	}
-	if location.Trackables != nil {
-		for _, id := range *location.Trackables {
-			if err := s.processTrackableCandidate(stageCtx, id, location); err != nil {
-				span.RecordError(err)
-				return err
-			}
-		}
+	if err := s.processAssociatedTrackableCandidates(stageCtx, location); err != nil {
+		span.RecordError(err)
+		return err
 	}
 	s.telemetry().RecordProcessingDuration(stageCtx, "decision_stage", "location", time.Since(start))
+	return nil
+}
+
+func (s *Service) processAssociatedTrackableCandidates(ctx context.Context, location gen.Location) error {
+	for _, id := range stringSliceValue(location.Trackables) {
+		if err := s.processTrackableCandidate(ctx, id, location); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

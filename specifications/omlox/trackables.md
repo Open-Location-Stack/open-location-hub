@@ -58,8 +58,9 @@ Current repository behavior:
   use the newest generated timestamp and preserve the existing selection on an
   exact tie. With no rules, only a strictly newer generated timestamp is significant.
 - All retained candidates are re-evaluated on each associated update. An older
-  observation arriving after a newer observation from the same provider/source
-  does not replace the newer observation.
+  observation cannot replace a newer candidate from the same provider and source
+  for that trackable. Different trackables can retain different observations from
+  the same provider and source.
 - Expressions support comparisons (`=`, `!=`, `<`, `<=`, `>`, `>=`), `AND`,
   parentheses, boolean literals, numeric values, and quoted strings. Properties
   are `accuracy`, `name` (provider name), `type` (provider technology), `source`,
@@ -68,14 +69,17 @@ Current repository behavior:
 - Rule parsing and operand type validation happen before persisting trackables.
   Expressions are limited to 4096 bytes and 64 nested groups.
 - Provider location streams remain independent of the selected trackable location.
+  The trackable `/locations` route returns the latest associated observations
+  per provider and source.
   Motion read endpoints work with collision processing disabled.
 - The Location Kalman Filter Processor owns the trackable's estimates and
   filter state. A source/frame switch or a backwards selected event time
   resets the filter. With revision-aware selection enabled, metadata changes
   take effect for an asset on its next input.
 - The REST `force_location_update` parameter reprocesses gateway projections
-  from retained provider locations. It does not append an input to Kafka
-  or trigger a new revision in the processor's state.
+  from retained observations for the trackable. With Kafka ingestion, the
+  gateway does not append another observation or evaluate fence and collision
+  transitions during this operation.
 
 ## Circular extent and collisions
 

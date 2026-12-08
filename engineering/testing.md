@@ -138,7 +138,9 @@ evaluation, then uses the updated geometry once revision 57 is available.
 
 `just test-unit` covers locating-rule selection, out-of-order observations,
 projection, MQTT and WebSocket delivery queues and the fence and collision
-state machines. For protocol changes, verify the sibling CLI's HTTP methods,
+state machines. The shared-provider regression checks independent trackable
+locations after direct ingest and silent replay of committed observations. For
+protocol changes, verify the sibling CLI's HTTP methods,
 query parameters and 204 handling. Record live vendor interoperability
 separately from local replays and adapter tests.
 

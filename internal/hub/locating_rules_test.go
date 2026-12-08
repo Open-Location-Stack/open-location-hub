@@ -3,11 +3,13 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
+	"github.com/formation-res/open-location-hub/internal/ingest"
 	"github.com/formation-res/open-location-hub/internal/transform"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -228,5 +230,71 @@ func TestReprocessTrackablePreservesProviderDataAndEmitsOnlyChanges(t *testing.T
 	after, _ := json.Marshal(service.state.ListLatestLocations())
 	if string(before) != string(after) {
 		t.Fatal("forced reprocessing modified provider observations")
+	}
+}
+
+func TestSharedProviderTrackableLocationsSurviveReprocessing(t *testing.T) {
+	for _, mode := range []string{"direct ingest", "committed stream replay"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC)
+			service, first := selectionTestService(t, &now, nil)
+			second := first
+			second.Id = uuid.New()
+			service.metadata.UpsertTrackable(second, "second")
+			a := testLocationWithCoordinates(t, stringPtrValueRef("EPSG:4326"), "shared-source", [2]float64{13.001, 52})
+			a.ProviderId = "uwb-tag"
+			a.Trackables = &gen.StringIdList{first.Id.String()}
+			older := now.Add(-time.Second)
+			a.TimestampGenerated = &older
+			b := testLocationWithCoordinates(t, a.Crs, a.Source, [2]float64{13.002, 52})
+			b.ProviderId = a.ProviderId
+			b.Trackables = &gen.StringIdList{second.Id.String()}
+			b.TimestampGenerated = &now
+			if mode == "committed stream replay" {
+				service.cfg.AppendObservations = func(context.Context, []ingest.Observation) error {
+					t.Fatal("forced gateway projection must not append an observation")
+					return nil
+				}
+				fence := testPointFence(t, uuid.New(), [2]float64{13.001, 52}, 10)
+				fence.Crs = a.Crs
+				service.metadata.UpsertFence(fence, "first asset only")
+			}
+			for _, observed := range []gen.Location{b, a} {
+				if mode == "direct ingest" {
+					if err := service.ProcessLocations(ctx, []gen.Location{observed}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if err := service.ApplyStreamLocation(ctx, observed, now, false, false); err != nil {
+						t.Fatal(err)
+					}
+					if err := service.ApplyStreamMotion(ctx, (*observed.Trackables)[0], observed, now, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			public, err := service.ListProviderLocations(ctx)
+			if err != nil || len(public) != 1 || !reflect.DeepEqual(public[0].Position, b.Position) {
+				t.Fatalf("provider view should retain only the latest source observation: %+v, %v", public, err)
+			}
+			if err := service.ReprocessTrackable(ctx, first.Id); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "committed stream replay" && len(service.state.ListInsideFences(first.Id.String())) != 0 {
+				t.Fatal("forced gateway projection evaluated a fence owned by the Kafka processor")
+			}
+			for _, observed := range []gen.Location{a, b} {
+				id := uuid.MustParse((*observed.Trackables)[0])
+				latest, err := service.GetTrackableLocation(ctx, id)
+				if err != nil || !reflect.DeepEqual(latest.Position, observed.Position) {
+					t.Fatalf("trackable %s changed position: %+v, %v", id, latest, err)
+				}
+				locations, err := service.ListTrackableLocations(ctx, id)
+				if err != nil || len(locations) != 1 || !reflect.DeepEqual(locations[0].Position, observed.Position) {
+					t.Fatalf("trackable %s should only include its own observation: %+v, %v", id, locations, err)
+				}
+			}
+		})
 	}
 }

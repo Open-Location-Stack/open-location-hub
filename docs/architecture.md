@@ -31,6 +31,11 @@ providers share a partition keyed by origin Hub and trackable ID. The worker
 commits its consumed offsets and outputs in the same Kafka transaction.
 Unassociated observations remain available in the observation log.
 
+When the gateway restores recent committed observations, it rebuilds candidates
+for each associated trackable. The provider location view keeps the latest
+observation per source. Trackable reads and forced reprocessing use the retained
+candidates for that trackable, even when another trackable shares the source.
+
 The Location Kalman Filter Processor (`location-kalman-filter-processor`)
 consumes asset inputs and emits estimates on the same partition number. It
 uses receipt time when the source provides no timestamp and applies a

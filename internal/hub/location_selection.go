@@ -4,6 +4,7 @@ import (
 	"context"
 	"hash/fnv"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -136,8 +137,10 @@ func (s *Service) applyTrackableSelection(ctx context.Context, id string, tracka
 			if force && !changed {
 				// Re-evaluate containment (e.g. after a fence edit), without
 				// replaying motion or collision continuation notifications.
-				if e := s.publishFenceEvents(ctx, result.Location); e != nil {
-					return e
+				if !s.UsesDurableIngress() {
+					if err := s.publishFenceEvents(ctx, result.Location); err != nil {
+						return err
+					}
 				}
 				continue
 			}
@@ -158,8 +161,10 @@ func candidateTime(candidate expiringLocation) time.Time {
 }
 
 func (s *Service) publishSelectedTrackable(ctx context.Context, location gen.Location, emit bool) error {
-	if err := s.publishFenceEvents(ctx, location); err != nil {
-		return err
+	if !s.UsesDurableIngress() {
+		if err := s.publishFenceEvents(ctx, location); err != nil {
+			return err
+		}
 	}
 	variants, err := s.locationVariants(ctx, location)
 	if err != nil {
@@ -186,7 +191,7 @@ func (s *Service) publishSelectedTrackable(ctx context.Context, location gen.Loc
 			}
 			originals = nil
 		}
-		if variant.scope == ScopeEPSG4326 {
+		if variant.scope == ScopeEPSG4326 && !s.UsesDurableIngress() {
 			if err := s.enqueueCollisionWork(ctx, motions); err != nil {
 				return err
 			}
@@ -199,17 +204,9 @@ func (s *ProcessingState) updateTrackableCandidate(id string, location gen.Locat
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.nowUTC()
-	candidates := s.trackableCandidates[id]
-	if candidates == nil {
-		candidates = map[string]expiringLocation{}
-		s.trackableCandidates[id] = candidates
-	}
-	key := latestLocationKey(location.ProviderId, location.Source)
 	value := expiringLocation{value: location, receivedAt: now, expiresAt: now.Add(ttl)}
-	old, exists := candidates[key]
-	if !exists || !candidateTime(value).Before(candidateTime(old)) {
-		candidates[key] = value
-	}
+	s.retainTrackableCandidateLocked(id, value, now)
+	candidates := s.trackableCandidates[id]
 	out := make([]expiringLocation, 0, len(candidates))
 	for key, item := range candidates {
 		if !item.expiresAt.After(now) {
@@ -220,6 +217,34 @@ func (s *ProcessingState) updateTrackableCandidate(id string, location gen.Locat
 	}
 	return out
 }
+
+func (s *ProcessingState) retainTrackableCandidateLocked(id string, value expiringLocation, now time.Time) {
+	candidates := s.trackableCandidates[id]
+	if candidates == nil {
+		candidates = map[string]expiringLocation{}
+		s.trackableCandidates[id] = candidates
+	}
+	key := latestLocationKey(value.value.ProviderId, value.value.Source)
+	old, exists := candidates[key]
+	if !exists || !old.expiresAt.After(now) || !candidateTime(value).Before(candidateTime(old)) {
+		candidates[key] = value
+	}
+}
+
+func (s *ProcessingState) retainStreamTrackableCandidates(location gen.Location, appended time.Time, ttl time.Duration) {
+	ids := stringSliceValue(location.Trackables)
+	if len(ids) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowUTC()
+	value := expiringLocation{value: location, receivedAt: appended, expiresAt: appended.Add(ttl)}
+	for _, id := range ids {
+		s.retainTrackableCandidateLocked(id, value, now)
+	}
+}
+
 func (s *ProcessingState) trackableInput(id string) (expiringLocation, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -235,22 +260,47 @@ func (s *ProcessingState) setTrackableInput(id string, location expiringLocation
 func (s *ProcessingState) seedTrackableCandidates(trackable gen.Trackable) []expiringLocation {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	providers := map[string]bool{}
-	for _, id := range stringSliceValue(trackable.LocationProviders) {
-		providers[id] = true
+	candidates := s.trackableLocationCandidatesLocked(trackable, true)
+	s.trackableCandidates[trackable.Id.String()] = candidates
+	out := make([]expiringLocation, 0, len(candidates))
+	for _, item := range candidates {
+		out = append(out, item)
 	}
+	return out
+}
+
+func (s *ProcessingState) listTrackableLocationCandidates(trackable gen.Trackable) []gen.Location {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	candidates := s.trackableLocationCandidatesLocked(trackable, false)
+	locations := make([]gen.Location, 0, len(candidates))
+	for _, item := range candidates {
+		locations = append(locations, item.value)
+	}
+	return locations
+}
+
+func (s *ProcessingState) trackableLocationCandidatesLocked(trackable gen.Trackable, assignedOnly bool) map[string]expiringLocation {
+	id := trackable.Id.String()
+	providers := stringSliceValue(trackable.LocationProviders)
 	now := s.nowUTC()
-	candidates := map[string]expiringLocation{}
-	out := []expiringLocation{}
-	for providerID := range providers {
+	retained := s.trackableCandidates[id]
+	candidates := make(map[string]expiringLocation, len(retained))
+	for key, item := range retained {
+		if item.expiresAt.After(now) && (!assignedOnly || slices.Contains(providers, item.value.ProviderId)) {
+			candidates[key] = item
+		}
+	}
+	for _, providerID := range providers {
 		for key := range s.providerLocationKeys[providerID] {
+			if _, ok := candidates[key]; ok {
+				continue
+			}
 			item := s.latestLocations[key]
-			if item.expiresAt.After(now) {
+			if item.expiresAt.After(now) && (len(stringSliceValue(item.value.Trackables)) == 0 || locationAssociatedWithTrackable(item.value, id)) {
 				candidates[key] = item
-				out = append(out, item)
 			}
 		}
 	}
-	s.trackableCandidates[trackable.Id.String()] = candidates
-	return out
+	return candidates
 }

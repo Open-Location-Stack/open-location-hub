@@ -14,7 +14,9 @@ func (s *Service) ApplyStreamLocation(ctx context.Context, location gen.Location
 		ttl = s.cfg.ProximityTTL
 	}
 	if remaining := observed.Add(ttl).Sub(s.now()); remaining > 0 {
-		s.processingState().SetLatestLocation(latestLocationKey(location.ProviderId, location.Source), location, remaining)
+		state := s.processingState()
+		state.SetLatestLocation(latestLocationKey(location.ProviderId, location.Source), location, remaining)
+		state.retainStreamTrackableCandidates(location, observed, ttl)
 	}
 	if !publish {
 		return nil
