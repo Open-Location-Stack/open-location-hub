@@ -374,6 +374,111 @@ func (e TrackableWriteType) Valid() bool {
 	}
 }
 
+// Defines values for HeaderGeometryReceipt.
+const (
+	HeaderGeometryReceiptTrue HeaderGeometryReceipt = "true"
+)
+
+// Valid indicates whether the value is a known member of the HeaderGeometryReceipt enum.
+func (e HeaderGeometryReceipt) Valid() bool {
+	switch e {
+	case HeaderGeometryReceiptTrue:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateFenceParamsXHubGeometryReceipt.
+const (
+	CreateFenceParamsXHubGeometryReceiptTrue CreateFenceParamsXHubGeometryReceipt = "true"
+)
+
+// Valid indicates whether the value is a known member of the CreateFenceParamsXHubGeometryReceipt enum.
+func (e CreateFenceParamsXHubGeometryReceipt) Valid() bool {
+	switch e {
+	case CreateFenceParamsXHubGeometryReceiptTrue:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DeleteFenceParamsXHubGeometryReceipt.
+const (
+	DeleteFenceParamsXHubGeometryReceiptTrue DeleteFenceParamsXHubGeometryReceipt = "true"
+)
+
+// Valid indicates whether the value is a known member of the DeleteFenceParamsXHubGeometryReceipt enum.
+func (e DeleteFenceParamsXHubGeometryReceipt) Valid() bool {
+	switch e {
+	case DeleteFenceParamsXHubGeometryReceiptTrue:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateFenceParamsXHubGeometryReceipt.
+const (
+	UpdateFenceParamsXHubGeometryReceiptTrue UpdateFenceParamsXHubGeometryReceipt = "true"
+)
+
+// Valid indicates whether the value is a known member of the UpdateFenceParamsXHubGeometryReceipt enum.
+func (e UpdateFenceParamsXHubGeometryReceipt) Valid() bool {
+	switch e {
+	case UpdateFenceParamsXHubGeometryReceiptTrue:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateZoneParamsXHubGeometryReceipt.
+const (
+	CreateZoneParamsXHubGeometryReceiptTrue CreateZoneParamsXHubGeometryReceipt = "true"
+)
+
+// Valid indicates whether the value is a known member of the CreateZoneParamsXHubGeometryReceipt enum.
+func (e CreateZoneParamsXHubGeometryReceipt) Valid() bool {
+	switch e {
+	case CreateZoneParamsXHubGeometryReceiptTrue:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DeleteZoneParamsXHubGeometryReceipt.
+const (
+	DeleteZoneParamsXHubGeometryReceiptTrue DeleteZoneParamsXHubGeometryReceipt = "true"
+)
+
+// Valid indicates whether the value is a known member of the DeleteZoneParamsXHubGeometryReceipt enum.
+func (e DeleteZoneParamsXHubGeometryReceipt) Valid() bool {
+	switch e {
+	case DeleteZoneParamsXHubGeometryReceiptTrue:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateZoneParamsXHubGeometryReceipt.
+const (
+	UpdateZoneParamsXHubGeometryReceiptTrue UpdateZoneParamsXHubGeometryReceipt = "true"
+)
+
+// Valid indicates whether the value is a known member of the UpdateZoneParamsXHubGeometryReceipt enum.
+func (e UpdateZoneParamsXHubGeometryReceipt) Valid() bool {
+	switch e {
+	case UpdateZoneParamsXHubGeometryReceiptTrue:
+		return true
+	default:
+		return false
+	}
+}
+
 // Collision Collision participant snapshot used in emitted collision events.
 type Collision struct {
 	Floor *float64 `json:"floor,omitempty"`
@@ -1114,6 +1219,9 @@ type ZoneWrite struct {
 // FenceId defines model for FenceId.
 type FenceId = openapi_types.UUID
 
+// HeaderGeometryReceipt defines model for HeaderGeometryReceipt.
+type HeaderGeometryReceipt string
+
 // ProviderId defines model for ProviderId.
 type ProviderId = string
 
@@ -1150,6 +1258,9 @@ type BadRequest = ErrorResponse
 // Forbidden Standard error envelope returned by the REST API.
 type Forbidden = ErrorResponse
 
+// GeometryWriteConflict Standard error envelope returned by the REST API.
+type GeometryWriteConflict = ErrorResponse
+
 // IngestUnavailable Standard error envelope returned by the REST API.
 type IngestUnavailable = ErrorResponse
 
@@ -1163,7 +1274,13 @@ type Unauthorized = ErrorResponse
 type CreateFenceParams struct {
 	// Subdivide Densify polygon edges to at most 10 meters before coordinate transformation. Requests requiring more than 100000 vertices are rejected. Point regions are unchanged.
 	Subdivide *QuerySubdivide `form:"subdivide,omitempty" json:"subdivide,omitempty"`
+
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	XHubGeometryReceipt *CreateFenceParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
 }
+
+// CreateFenceParamsXHubGeometryReceipt defines parameters for CreateFence.
+type CreateFenceParamsXHubGeometryReceipt string
 
 // GetFencesSummaryParams defines parameters for GetFencesSummary.
 type GetFencesSummaryParams struct {
@@ -1181,6 +1298,15 @@ type GetFencesSummaryParams struct {
 type GetFencesSummary200JSONResponseBody_Item struct {
 	union json.RawMessage
 }
+
+// DeleteFenceParams defines parameters for DeleteFence.
+type DeleteFenceParams struct {
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	XHubGeometryReceipt *DeleteFenceParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+}
+
+// DeleteFenceParamsXHubGeometryReceipt defines parameters for DeleteFence.
+type DeleteFenceParamsXHubGeometryReceipt string
 
 // GetFenceParams defines parameters for GetFence.
 type GetFenceParams struct {
@@ -1203,7 +1329,13 @@ type GetFence200JSONResponseBody struct {
 type UpdateFenceParams struct {
 	// Subdivide Densify polygon edges to at most 10 meters before coordinate transformation. Requests requiring more than 100000 vertices are rejected. Point regions are unchanged.
 	Subdivide *QuerySubdivide `form:"subdivide,omitempty" json:"subdivide,omitempty"`
+
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	XHubGeometryReceipt *UpdateFenceParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
 }
+
+// UpdateFenceParamsXHubGeometryReceipt defines parameters for UpdateFence.
+type UpdateFenceParamsXHubGeometryReceipt string
 
 // GetFenceLocationsParams defines parameters for GetFenceLocations.
 type GetFenceLocationsParams struct {
@@ -1412,11 +1544,38 @@ type ListZonesParams struct {
 	ForeignId *QueryForeignId `form:"foreign_id,omitempty" json:"foreign_id,omitempty"`
 }
 
+// CreateZoneParams defines parameters for CreateZone.
+type CreateZoneParams struct {
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	XHubGeometryReceipt *CreateZoneParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+}
+
+// CreateZoneParamsXHubGeometryReceipt defines parameters for CreateZone.
+type CreateZoneParamsXHubGeometryReceipt string
+
 // GetZonesSummaryParams defines parameters for GetZonesSummary.
 type GetZonesSummaryParams struct {
 	// ForeignId Return only zones with this external identifier.
 	ForeignId *QueryForeignId `form:"foreign_id,omitempty" json:"foreign_id,omitempty"`
 }
+
+// DeleteZoneParams defines parameters for DeleteZone.
+type DeleteZoneParams struct {
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	XHubGeometryReceipt *DeleteZoneParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+}
+
+// DeleteZoneParamsXHubGeometryReceipt defines parameters for DeleteZone.
+type DeleteZoneParamsXHubGeometryReceipt string
+
+// UpdateZoneParams defines parameters for UpdateZone.
+type UpdateZoneParams struct {
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	XHubGeometryReceipt *UpdateZoneParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+}
+
+// UpdateZoneParamsXHubGeometryReceipt defines parameters for UpdateZone.
+type UpdateZoneParamsXHubGeometryReceipt string
 
 // PutZoneTransformParams defines parameters for PutZoneTransform.
 type PutZoneTransformParams struct {
@@ -3009,7 +3168,7 @@ type ServerInterface interface {
 	GetFencesSummary(w http.ResponseWriter, r *http.Request, params GetFencesSummaryParams)
 	// DeleteFence Delete a fence
 	// (DELETE /v2/fences/{fenceId})
-	DeleteFence(w http.ResponseWriter, r *http.Request, fenceId FenceId)
+	DeleteFence(w http.ResponseWriter, r *http.Request, fenceId FenceId, params DeleteFenceParams)
 	// GetFence Get a fence
 	// (GET /v2/fences/{fenceId})
 	GetFence(w http.ResponseWriter, r *http.Request, fenceId FenceId, params GetFenceParams)
@@ -3144,19 +3303,19 @@ type ServerInterface interface {
 	ListZones(w http.ResponseWriter, r *http.Request, params ListZonesParams)
 	// CreateZone Create a zone
 	// (POST /v2/zones)
-	CreateZone(w http.ResponseWriter, r *http.Request)
+	CreateZone(w http.ResponseWriter, r *http.Request, params CreateZoneParams)
 	// GetZonesSummary List complete zones
 	// (GET /v2/zones/summary)
 	GetZonesSummary(w http.ResponseWriter, r *http.Request, params GetZonesSummaryParams)
 	// DeleteZone Delete a zone
 	// (DELETE /v2/zones/{zoneId})
-	DeleteZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId)
+	DeleteZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId, params DeleteZoneParams)
 	// GetZone Get a zone
 	// (GET /v2/zones/{zoneId})
 	GetZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId)
 	// UpdateZone Update a zone
 	// (PUT /v2/zones/{zoneId})
-	UpdateZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId)
+	UpdateZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId, params UpdateZoneParams)
 	// GetZoneCreateFence Create fence from zone
 	// (GET /v2/zones/{zoneId}/createfence)
 	GetZoneCreateFence(w http.ResponseWriter, r *http.Request, zoneId ZoneId)
@@ -3195,7 +3354,7 @@ func (_ Unimplemented) GetFencesSummary(w http.ResponseWriter, r *http.Request, 
 
 // DeleteFence Delete a fence
 // (DELETE /v2/fences/{fenceId})
-func (_ Unimplemented) DeleteFence(w http.ResponseWriter, r *http.Request, fenceId FenceId) {
+func (_ Unimplemented) DeleteFence(w http.ResponseWriter, r *http.Request, fenceId FenceId, params DeleteFenceParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3465,7 +3624,7 @@ func (_ Unimplemented) ListZones(w http.ResponseWriter, r *http.Request, params 
 
 // CreateZone Create a zone
 // (POST /v2/zones)
-func (_ Unimplemented) CreateZone(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) CreateZone(w http.ResponseWriter, r *http.Request, params CreateZoneParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3477,7 +3636,7 @@ func (_ Unimplemented) GetZonesSummary(w http.ResponseWriter, r *http.Request, p
 
 // DeleteZone Delete a zone
 // (DELETE /v2/zones/{zoneId})
-func (_ Unimplemented) DeleteZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId) {
+func (_ Unimplemented) DeleteZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId, params DeleteZoneParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3489,7 +3648,7 @@ func (_ Unimplemented) GetZone(w http.ResponseWriter, r *http.Request, zoneId Zo
 
 // UpdateZone Update a zone
 // (PUT /v2/zones/{zoneId})
-func (_ Unimplemented) UpdateZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId) {
+func (_ Unimplemented) UpdateZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId, params UpdateZoneParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3562,6 +3721,27 @@ func (siw *ServerInterfaceWrapper) CreateFence(w http.ResponseWriter, r *http.Re
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subdivide", Err: err})
 		}
 		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Receipt" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Receipt")]; found {
+		var XHubGeometryReceipt CreateFenceParamsXHubGeometryReceipt
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Receipt", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Receipt", valueList[0], &XHubGeometryReceipt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Receipt", Err: err})
+			return
+		}
+
+		params.XHubGeometryReceipt = &XHubGeometryReceipt
+
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3649,8 +3829,32 @@ func (siw *ServerInterfaceWrapper) DeleteFence(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteFenceParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Receipt" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Receipt")]; found {
+		var XHubGeometryReceipt DeleteFenceParamsXHubGeometryReceipt
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Receipt", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Receipt", valueList[0], &XHubGeometryReceipt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Receipt", Err: err})
+			return
+		}
+
+		params.XHubGeometryReceipt = &XHubGeometryReceipt
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteFence(w, r, fenceId)
+		siw.Handler.DeleteFence(w, r, fenceId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3757,6 +3961,27 @@ func (siw *ServerInterfaceWrapper) UpdateFence(w http.ResponseWriter, r *http.Re
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subdivide", Err: err})
 		}
 		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Receipt" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Receipt")]; found {
+		var XHubGeometryReceipt UpdateFenceParamsXHubGeometryReceipt
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Receipt", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Receipt", valueList[0], &XHubGeometryReceipt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Receipt", Err: err})
+			return
+		}
+
+		params.XHubGeometryReceipt = &XHubGeometryReceipt
+
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5193,8 +5418,35 @@ func (siw *ServerInterfaceWrapper) ListZones(w http.ResponseWriter, r *http.Requ
 // CreateZone operation middleware
 func (siw *ServerInterfaceWrapper) CreateZone(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateZoneParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Receipt" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Receipt")]; found {
+		var XHubGeometryReceipt CreateZoneParamsXHubGeometryReceipt
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Receipt", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Receipt", valueList[0], &XHubGeometryReceipt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Receipt", Err: err})
+			return
+		}
+
+		params.XHubGeometryReceipt = &XHubGeometryReceipt
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateZone(w, r)
+		siw.Handler.CreateZone(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5252,8 +5504,32 @@ func (siw *ServerInterfaceWrapper) DeleteZone(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteZoneParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Receipt" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Receipt")]; found {
+		var XHubGeometryReceipt DeleteZoneParamsXHubGeometryReceipt
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Receipt", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Receipt", valueList[0], &XHubGeometryReceipt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Receipt", Err: err})
+			return
+		}
+
+		params.XHubGeometryReceipt = &XHubGeometryReceipt
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteZone(w, r, zoneId)
+		siw.Handler.DeleteZone(w, r, zoneId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5304,8 +5580,32 @@ func (siw *ServerInterfaceWrapper) UpdateZone(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateZoneParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Receipt" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Receipt")]; found {
+		var XHubGeometryReceipt UpdateZoneParamsXHubGeometryReceipt
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Receipt", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Receipt", valueList[0], &XHubGeometryReceipt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Receipt", Err: err})
+			return
+		}
+
+		params.XHubGeometryReceipt = &XHubGeometryReceipt
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateZone(w, r, zoneId)
+		siw.Handler.UpdateZone(w, r, zoneId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5672,6 +5972,8 @@ type BadRequestJSONResponse ErrorResponse
 
 type ForbiddenJSONResponse ErrorResponse
 
+type GeometryWriteConflictJSONResponse ErrorResponse
+
 type IngestUnavailableJSONResponse ErrorResponse
 
 type NotFoundJSONResponse ErrorResponse
@@ -5779,15 +6081,29 @@ type CreateFenceResponseObject interface {
 	VisitCreateFenceResponse(w http.ResponseWriter) error
 }
 
-type CreateFence201JSONResponse Fence
+type CreateFence201ResponseHeaders struct {
+	XHubGeometryPayloadSha256 *string
+	XHubGeometryRevision      *int64
+}
+
+type CreateFence201JSONResponse struct {
+	Body    Fence
+	Headers CreateFence201ResponseHeaders
+}
 
 func (response CreateFence201JSONResponse) VisitCreateFenceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.XHubGeometryPayloadSha256 != nil {
+		w.Header().Set("X-Hub-Geometry-Payload-Sha256", fmt.Sprint(*response.Headers.XHubGeometryPayloadSha256))
+	}
+	if response.Headers.XHubGeometryRevision != nil {
+		w.Header().Set("X-Hub-Geometry-Revision", fmt.Sprint(*response.Headers.XHubGeometryRevision))
+	}
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err
@@ -5849,6 +6165,22 @@ func (response CreateFence404JSONResponse) VisitCreateFenceResponse(w http.Respo
 	return err
 }
 
+type CreateFence409JSONResponse struct {
+	GeometryWriteConflictJSONResponse
+}
+
+func (response CreateFence409JSONResponse) VisitCreateFenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetFencesSummaryRequestObject struct {
 	Params GetFencesSummaryParams
 }
@@ -5901,18 +6233,45 @@ func (response GetFencesSummary403JSONResponse) VisitGetFencesSummaryResponse(w 
 
 type DeleteFenceRequestObject struct {
 	FenceId FenceId `json:"fenceId"`
+	Params  DeleteFenceParams
 }
 
 type DeleteFenceResponseObject interface {
 	VisitDeleteFenceResponse(w http.ResponseWriter) error
 }
 
+type DeleteFence204ResponseHeaders struct {
+	XHubGeometryDeleted  *bool
+	XHubGeometryRevision *int64
+}
+
 type DeleteFence204Response struct {
+	Headers DeleteFence204ResponseHeaders
 }
 
 func (response DeleteFence204Response) VisitDeleteFenceResponse(w http.ResponseWriter) error {
+	if response.Headers.XHubGeometryDeleted != nil {
+		w.Header().Set("X-Hub-Geometry-Deleted", fmt.Sprint(*response.Headers.XHubGeometryDeleted))
+	}
+	if response.Headers.XHubGeometryRevision != nil {
+		w.Header().Set("X-Hub-Geometry-Revision", fmt.Sprint(*response.Headers.XHubGeometryRevision))
+	}
 	w.WriteHeader(204)
 	return nil
+}
+
+type DeleteFence400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeleteFence400JSONResponse) VisitDeleteFenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type DeleteFence401JSONResponse struct{ UnauthorizedJSONResponse }
@@ -5953,6 +6312,22 @@ func (response DeleteFence404JSONResponse) VisitDeleteFenceResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteFence409JSONResponse struct {
+	GeometryWriteConflictJSONResponse
+}
+
+func (response DeleteFence409JSONResponse) VisitDeleteFenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -6032,10 +6407,22 @@ type UpdateFenceResponseObject interface {
 	VisitUpdateFenceResponse(w http.ResponseWriter) error
 }
 
+type UpdateFence204ResponseHeaders struct {
+	XHubGeometryPayloadSha256 *string
+	XHubGeometryRevision      *int64
+}
+
 type UpdateFence204Response struct {
+	Headers UpdateFence204ResponseHeaders
 }
 
 func (response UpdateFence204Response) VisitUpdateFenceResponse(w http.ResponseWriter) error {
+	if response.Headers.XHubGeometryPayloadSha256 != nil {
+		w.Header().Set("X-Hub-Geometry-Payload-Sha256", fmt.Sprint(*response.Headers.XHubGeometryPayloadSha256))
+	}
+	if response.Headers.XHubGeometryRevision != nil {
+		w.Header().Set("X-Hub-Geometry-Revision", fmt.Sprint(*response.Headers.XHubGeometryRevision))
+	}
 	w.WriteHeader(204)
 	return nil
 }
@@ -6092,6 +6479,22 @@ func (response UpdateFence404JSONResponse) VisitUpdateFenceResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateFence409JSONResponse struct {
+	GeometryWriteConflictJSONResponse
+}
+
+func (response UpdateFence409JSONResponse) VisitUpdateFenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8611,22 +9014,37 @@ func (response ListZones403JSONResponse) VisitListZonesResponse(w http.ResponseW
 }
 
 type CreateZoneRequestObject struct {
-	Body *CreateZoneJSONRequestBody
+	Params CreateZoneParams
+	Body   *CreateZoneJSONRequestBody
 }
 
 type CreateZoneResponseObject interface {
 	VisitCreateZoneResponse(w http.ResponseWriter) error
 }
 
-type CreateZone201JSONResponse Zone
+type CreateZone201ResponseHeaders struct {
+	XHubGeometryPayloadSha256 *string
+	XHubGeometryRevision      *int64
+}
+
+type CreateZone201JSONResponse struct {
+	Body    Zone
+	Headers CreateZone201ResponseHeaders
+}
 
 func (response CreateZone201JSONResponse) VisitCreateZoneResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.XHubGeometryPayloadSha256 != nil {
+		w.Header().Set("X-Hub-Geometry-Payload-Sha256", fmt.Sprint(*response.Headers.XHubGeometryPayloadSha256))
+	}
+	if response.Headers.XHubGeometryRevision != nil {
+		w.Header().Set("X-Hub-Geometry-Revision", fmt.Sprint(*response.Headers.XHubGeometryRevision))
+	}
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err
@@ -8670,6 +9088,22 @@ func (response CreateZone403JSONResponse) VisitCreateZoneResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateZone409JSONResponse struct {
+	GeometryWriteConflictJSONResponse
+}
+
+func (response CreateZone409JSONResponse) VisitCreateZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8726,18 +9160,45 @@ func (response GetZonesSummary403JSONResponse) VisitGetZonesSummaryResponse(w ht
 
 type DeleteZoneRequestObject struct {
 	ZoneId ZoneId `json:"zoneId"`
+	Params DeleteZoneParams
 }
 
 type DeleteZoneResponseObject interface {
 	VisitDeleteZoneResponse(w http.ResponseWriter) error
 }
 
+type DeleteZone204ResponseHeaders struct {
+	XHubGeometryDeleted  *bool
+	XHubGeometryRevision *int64
+}
+
 type DeleteZone204Response struct {
+	Headers DeleteZone204ResponseHeaders
 }
 
 func (response DeleteZone204Response) VisitDeleteZoneResponse(w http.ResponseWriter) error {
+	if response.Headers.XHubGeometryDeleted != nil {
+		w.Header().Set("X-Hub-Geometry-Deleted", fmt.Sprint(*response.Headers.XHubGeometryDeleted))
+	}
+	if response.Headers.XHubGeometryRevision != nil {
+		w.Header().Set("X-Hub-Geometry-Revision", fmt.Sprint(*response.Headers.XHubGeometryRevision))
+	}
 	w.WriteHeader(204)
 	return nil
+}
+
+type DeleteZone400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeleteZone400JSONResponse) VisitDeleteZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type DeleteZone401JSONResponse struct{ UnauthorizedJSONResponse }
@@ -8778,6 +9239,22 @@ func (response DeleteZone404JSONResponse) VisitDeleteZoneResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteZone409JSONResponse struct {
+	GeometryWriteConflictJSONResponse
+}
+
+func (response DeleteZone409JSONResponse) VisitDeleteZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8848,6 +9325,7 @@ func (response GetZone404JSONResponse) VisitGetZoneResponse(w http.ResponseWrite
 
 type UpdateZoneRequestObject struct {
 	ZoneId ZoneId `json:"zoneId"`
+	Params UpdateZoneParams
 	Body   *UpdateZoneJSONRequestBody
 }
 
@@ -8855,10 +9333,22 @@ type UpdateZoneResponseObject interface {
 	VisitUpdateZoneResponse(w http.ResponseWriter) error
 }
 
+type UpdateZone204ResponseHeaders struct {
+	XHubGeometryPayloadSha256 *string
+	XHubGeometryRevision      *int64
+}
+
 type UpdateZone204Response struct {
+	Headers UpdateZone204ResponseHeaders
 }
 
 func (response UpdateZone204Response) VisitUpdateZoneResponse(w http.ResponseWriter) error {
+	if response.Headers.XHubGeometryPayloadSha256 != nil {
+		w.Header().Set("X-Hub-Geometry-Payload-Sha256", fmt.Sprint(*response.Headers.XHubGeometryPayloadSha256))
+	}
+	if response.Headers.XHubGeometryRevision != nil {
+		w.Header().Set("X-Hub-Geometry-Revision", fmt.Sprint(*response.Headers.XHubGeometryRevision))
+	}
 	w.WriteHeader(204)
 	return nil
 }
@@ -8915,6 +9405,22 @@ func (response UpdateZone404JSONResponse) VisitUpdateZoneResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateZone409JSONResponse struct {
+	GeometryWriteConflictJSONResponse
+}
+
+func (response UpdateZone409JSONResponse) VisitUpdateZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9396,10 +9902,11 @@ func (sh *strictHandler) GetFencesSummary(w http.ResponseWriter, r *http.Request
 }
 
 // DeleteFence operation middleware
-func (sh *strictHandler) DeleteFence(w http.ResponseWriter, r *http.Request, fenceId FenceId) {
+func (sh *strictHandler) DeleteFence(w http.ResponseWriter, r *http.Request, fenceId FenceId, params DeleteFenceParams) {
 	var request DeleteFenceRequestObject
 
 	request.FenceId = fenceId
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.DeleteFence(ctx, request.(DeleteFenceRequestObject))
@@ -10630,8 +11137,10 @@ func (sh *strictHandler) ListZones(w http.ResponseWriter, r *http.Request, param
 }
 
 // CreateZone operation middleware
-func (sh *strictHandler) CreateZone(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) CreateZone(w http.ResponseWriter, r *http.Request, params CreateZoneParams) {
 	var request CreateZoneRequestObject
+
+	request.Params = params
 
 	var body CreateZoneJSONRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -10687,10 +11196,11 @@ func (sh *strictHandler) GetZonesSummary(w http.ResponseWriter, r *http.Request,
 }
 
 // DeleteZone operation middleware
-func (sh *strictHandler) DeleteZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId) {
+func (sh *strictHandler) DeleteZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId, params DeleteZoneParams) {
 	var request DeleteZoneRequestObject
 
 	request.ZoneId = zoneId
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.DeleteZone(ctx, request.(DeleteZoneRequestObject))
@@ -10739,10 +11249,11 @@ func (sh *strictHandler) GetZone(w http.ResponseWriter, r *http.Request, zoneId 
 }
 
 // UpdateZone operation middleware
-func (sh *strictHandler) UpdateZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId) {
+func (sh *strictHandler) UpdateZone(w http.ResponseWriter, r *http.Request, zoneId ZoneId, params UpdateZoneParams) {
 	var request UpdateZoneRequestObject
 
 	request.ZoneId = zoneId
+	request.Params = params
 
 	var body UpdateZoneJSONRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {

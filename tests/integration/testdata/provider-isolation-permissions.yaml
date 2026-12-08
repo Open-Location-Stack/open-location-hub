@@ -15,11 +15,11 @@ reader@example.com: &workspace_capabilities
   /v2/providers: [CREATE_ANY, READ_ANY]
   /v2/providers/*: [READ_ANY, UPDATE_ANY, DELETE_ANY]
   /v2/zones: [CREATE_ANY, READ_ANY]
-  /v2/zones/*: [READ_ANY, UPDATE_ANY]
+  /v2/zones/*: [READ_ANY, UPDATE_ANY, DELETE_ANY]
   /v2/trackables: [CREATE_ANY, READ_ANY]
   /v2/trackables/*: [READ_ANY, UPDATE_ANY]
   /v2/fences: [CREATE_ANY, READ_ANY]
-  /v2/fences/*: [READ_ANY, UPDATE_ANY]
+  /v2/fences/*: [READ_ANY, UPDATE_ANY, DELETE_ANY]
   /v2/rpc: [UPDATE_ANY]
   /v2/rpc/available: [READ_ANY]
   rpc:

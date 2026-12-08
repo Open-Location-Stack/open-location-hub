@@ -59,3 +59,41 @@ func (q *Queries) GetWorkspaceGeometryCommitReceipts(ctx context.Context, arg Ge
 	}
 	return items, nil
 }
+
+const getWorkspaceGeometryWriteReceipt = `-- name: GetWorkspaceGeometryWriteReceipt :one
+SELECT geometry_revision, geometry_payload_sha256
+FROM hub_geometry_commit_receipts
+WHERE workspace_id = $1
+  AND resource_kind = $2
+  AND resource_id = $3
+  AND geometry_revision > 0
+  AND geometry_deleted = $4::boolean
+  AND (geometry_deleted OR geometry_payload_sha256 =
+       encode(sha256(convert_to(($5::jsonb)::text, 'UTF8')), 'hex'))
+`
+
+type GetWorkspaceGeometryWriteReceiptParams struct {
+	WorkspaceID  string
+	ResourceKind string
+	ResourceID   string
+	Deleted      bool
+	Payload      []byte
+}
+
+type GetWorkspaceGeometryWriteReceiptRow struct {
+	GeometryRevision      pgtype.Int8
+	GeometryPayloadSha256 pgtype.Text
+}
+
+func (q *Queries) GetWorkspaceGeometryWriteReceipt(ctx context.Context, arg GetWorkspaceGeometryWriteReceiptParams) (GetWorkspaceGeometryWriteReceiptRow, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceGeometryWriteReceipt,
+		arg.WorkspaceID,
+		arg.ResourceKind,
+		arg.ResourceID,
+		arg.Deleted,
+		arg.Payload,
+	)
+	var i GetWorkspaceGeometryWriteReceiptRow
+	err := row.Scan(&i.GeometryRevision, &i.GeometryPayloadSha256)
+	return i, err
+}

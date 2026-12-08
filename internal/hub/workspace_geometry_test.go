@@ -212,7 +212,7 @@ func geometryTestPrincipals(t *testing.T) (context.Context, context.Context) {
 	pub := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 	path := filepath.Join(t.TempDir(), "bindings.json")
 	if err := os.WriteFile(path, []byte(`[
-		{"issuer":"workspace-issuer","subject":"agent-a","workspace_id":"workspace-a"},
+		{"issuer":"workspace-issuer","subject":"agent-a","workspace_id":"workspace-a","geometry_revision_reader":true},
 		{"issuer":"workspace-issuer","subject":"hub-operator","operator":true}
 	]`), 0o600); err != nil {
 		t.Fatal(err)

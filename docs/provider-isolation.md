@@ -120,6 +120,20 @@ identifies committed content and remains valid evidence only for the versions
 in that snapshot. Confirm the matching stream event separately before relying
 on the Kafka processors to have applied the revision.
 
+For a write receipt, send `X-Hub-Geometry-Receipt: true` with a zone or fence
+POST, PUT, or exact DELETE. The request needs the same trusted workspace readback
+grant and the ordinary write permission. The write and its receipt lookup share
+one PostgreSQL transaction. The Hub sends the receipt headers after commit and
+preserves the operation's usual JSON and status.
+
+The success response contains `X-Hub-Geometry-Revision`. POST and PUT also
+return `X-Hub-Geometry-Payload-Sha256` for the normalized persisted payload.
+DELETE returns `X-Hub-Geometry-Deleted: true`. An identical PUT can return
+the previous receipt if it still represents the exact recorded payload.
+An identical PUT without commit evidence returns HTTP 409 and rolls back.
+Missing or foreign targets return HTTP 404. A later write can supersede an
+earlier receipt. Use the batch readback to compare current revisions and digests.
+
 ## Live WebSocket subscriptions
 
 Each workspace subscription binds to the verified token and expires with it.

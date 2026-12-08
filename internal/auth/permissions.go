@@ -269,7 +269,7 @@ func (r *Registry) Authorize(req *http.Request, principal *Principal) error {
 		return unauthorized("missing authenticated principal")
 	}
 	if req.URL.Path == geometryConfigurationRevisionsPath {
-		if req.Method == http.MethodGet && r.hasGeometryRevisionReadGrant(principal) {
+		if req.Method == http.MethodGet && r.CanReadGeometryConfigurationRevisions(principal) {
 			return nil
 		}
 		return forbidden("geometry commit readback requires a trusted workspace binding and exact route grant")
@@ -301,7 +301,11 @@ func (r *Registry) Authorize(req *http.Request, principal *Principal) error {
 	return forbidden("token does not satisfy the authorization rule for this endpoint", matchedDetails...)
 }
 
-func (r *Registry) hasGeometryRevisionReadGrant(principal *Principal) bool {
+// CanReadGeometryConfigurationRevisions checks the trusted binding and exact Agent route grant.
+func (r *Registry) CanReadGeometryConfigurationRevisions(principal *Principal) bool {
+	if r == nil || principal == nil {
+		return false
+	}
 	scope, _ := principal.Scope()
 	if !scope.CanReadGeometryRevisions() {
 		return false

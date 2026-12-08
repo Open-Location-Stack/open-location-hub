@@ -345,6 +345,7 @@ func runGatewayAttempt(ctx context.Context, rt runtimeDeps, cfg config.Config, l
 		Logger:                logger,
 		Service:               service,
 		RPC:                   rpcBridge,
+		AuthRegistry:          registry,
 		RequestBodyLimitBytes: cfg.HTTPRequestBodyLimitBytes,
 	})
 	gen.HandlerWithOptions(h, gen.ChiServerOptions{

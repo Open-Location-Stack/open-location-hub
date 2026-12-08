@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/formation-res/open-location-hub/internal/auth"
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/hub"
 	"github.com/formation-res/open-location-hub/internal/observability"
@@ -21,6 +22,7 @@ type Dependencies struct {
 	Logger                *zap.Logger
 	Service               Service
 	RPC                   RPCBridge
+	AuthRegistry          *auth.Registry
 	RequestBodyLimitBytes int64
 }
 
@@ -125,14 +127,15 @@ func (h *Handler) DeleteZones(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) CreateZone(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateZone(w http.ResponseWriter, r *http.Request, _ gen.CreateZoneParams) {
 	body, err := readRawBody(w, r, h.deps.RequestBodyLimitBytes)
 	if err != nil {
 		writeJSONOrError(w, nil, err, 0)
 		return
 	}
-	item, err := h.deps.Service.CreateZone(r.Context(), body)
-	writeJSONOrError(w, item, err, http.StatusCreated)
+	h.writeGeometry(w, r, http.StatusCreated, func(ctx context.Context) (any, error) {
+		return h.deps.Service.CreateZone(ctx, body)
+	})
 }
 
 func (h *Handler) GetZone(w http.ResponseWriter, r *http.Request, id gen.ZoneId) {
@@ -140,19 +143,21 @@ func (h *Handler) GetZone(w http.ResponseWriter, r *http.Request, id gen.ZoneId)
 	writeJSONOrError(w, item, err, http.StatusOK)
 }
 
-func (h *Handler) UpdateZone(w http.ResponseWriter, r *http.Request, id gen.ZoneId) {
+func (h *Handler) UpdateZone(w http.ResponseWriter, r *http.Request, id gen.ZoneId, _ gen.UpdateZoneParams) {
 	body, err := readRawBody(w, r, h.deps.RequestBodyLimitBytes)
 	if err != nil {
 		writeJSONOrError(w, nil, err, 0)
 		return
 	}
-	_, err = h.deps.Service.UpdateZone(r.Context(), id, body)
-	writeNoContentOrError(w, err)
+	h.writeGeometry(w, r, http.StatusNoContent, func(ctx context.Context) (any, error) {
+		return h.deps.Service.UpdateZone(ctx, id, body)
+	})
 }
 
-func (h *Handler) DeleteZone(w http.ResponseWriter, r *http.Request, id gen.ZoneId) {
-	err := h.deps.Service.DeleteZone(r.Context(), id)
-	writeNoContentOrError(w, err)
+func (h *Handler) DeleteZone(w http.ResponseWriter, r *http.Request, id gen.ZoneId, _ gen.DeleteZoneParams) {
+	h.writeGeometry(w, r, http.StatusNoContent, func(ctx context.Context) (any, error) {
+		return nil, h.deps.Service.DeleteZone(ctx, id)
+	})
 }
 
 func (h *Handler) GetZonesSummary(w http.ResponseWriter, r *http.Request, _ gen.GetZonesSummaryParams) {
@@ -546,8 +551,9 @@ func (h *Handler) CreateFence(w http.ResponseWriter, r *http.Request, params gen
 		writeJSONOrError(w, nil, err, 0)
 		return
 	}
-	item, err := h.deps.Service.CreateFence(r.Context(), body)
-	writeJSONOrError(w, item, err, http.StatusCreated)
+	h.writeGeometry(w, r, http.StatusCreated, func(ctx context.Context) (any, error) {
+		return h.deps.Service.CreateFence(ctx, body)
+	})
 }
 
 func (h *Handler) GetFence(w http.ResponseWriter, r *http.Request, id gen.FenceId, _ gen.GetFenceParams) {
@@ -564,13 +570,15 @@ func (h *Handler) UpdateFence(w http.ResponseWriter, r *http.Request, id gen.Fen
 		writeJSONOrError(w, nil, err, 0)
 		return
 	}
-	_, err = h.deps.Service.UpdateFence(r.Context(), id, body)
-	writeNoContentOrError(w, err)
+	h.writeGeometry(w, r, http.StatusNoContent, func(ctx context.Context) (any, error) {
+		return h.deps.Service.UpdateFence(ctx, id, body)
+	})
 }
 
-func (h *Handler) DeleteFence(w http.ResponseWriter, r *http.Request, id gen.FenceId) {
-	err := h.deps.Service.DeleteFence(r.Context(), id)
-	writeNoContentOrError(w, err)
+func (h *Handler) DeleteFence(w http.ResponseWriter, r *http.Request, id gen.FenceId, _ gen.DeleteFenceParams) {
+	h.writeGeometry(w, r, http.StatusNoContent, func(ctx context.Context) (any, error) {
+		return nil, h.deps.Service.DeleteFence(ctx, id)
+	})
 }
 
 func (h *Handler) GetFencesSummary(w http.ResponseWriter, r *http.Request, _ gen.GetFencesSummaryParams) {

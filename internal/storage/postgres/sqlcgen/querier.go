@@ -31,6 +31,7 @@ type Querier interface {
 	GetTrackable(ctx context.Context, id pgtype.UUID) (Trackable, error)
 	GetWorkspaceFence(ctx context.Context, arg GetWorkspaceFenceParams) (Fence, error)
 	GetWorkspaceGeometryCommitReceipts(ctx context.Context, arg GetWorkspaceGeometryCommitReceiptsParams) ([]GetWorkspaceGeometryCommitReceiptsRow, error)
+	GetWorkspaceGeometryWriteReceipt(ctx context.Context, arg GetWorkspaceGeometryWriteReceiptParams) (GetWorkspaceGeometryWriteReceiptRow, error)
 	GetWorkspaceProvider(ctx context.Context, id string) (Provider, error)
 	GetWorkspaceTrackable(ctx context.Context, arg GetWorkspaceTrackableParams) (Trackable, error)
 	GetWorkspaceZone(ctx context.Context, arg GetWorkspaceZoneParams) (Zone, error)

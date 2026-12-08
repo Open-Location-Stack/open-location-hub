@@ -126,6 +126,8 @@ paths:
         configured zone or an incomplete zone announcement with
         `incomplete_configuration=true`. For a workspace-bound caller, the
         Hub assigns the zone to the caller's trusted workspace.
+      parameters:
+      - $ref: '#/components/parameters/HeaderGeometryReceipt'
       requestBody:
         required: true
         content:
@@ -135,6 +137,11 @@ paths:
       responses:
         '201':
           description: Created
+          headers:
+            X-Hub-Geometry-Revision:
+              $ref: '#/components/headers/GeometryRevision'
+            X-Hub-Geometry-Payload-Sha256:
+              $ref: '#/components/headers/GeometryPayloadSha256'
           content:
             application/json:
               schema:
@@ -145,6 +152,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/GeometryWriteConflict'
   /v2/zones/summary:
     get:
       tags: [zones]
@@ -192,6 +201,8 @@ paths:
       operationId: updateZone
       summary: Update a zone
       description: Replaces the stored zone document for the supplied UUID.
+      parameters:
+      - $ref: '#/components/parameters/HeaderGeometryReceipt'
       requestBody:
         required: true
         content:
@@ -209,14 +220,32 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '204':
           description: Updated successfully; no response body.
+          headers:
+            X-Hub-Geometry-Revision:
+              $ref: '#/components/headers/GeometryRevision'
+            X-Hub-Geometry-Payload-Sha256:
+              $ref: '#/components/headers/GeometryPayloadSha256'
+        '409':
+          $ref: '#/components/responses/GeometryWriteConflict'
     delete:
       tags: [zones]
       operationId: deleteZone
       summary: Delete a zone
       description: Removes a zone and any cached local georeferencing transform derived from it.
+      parameters:
+      - $ref: '#/components/parameters/HeaderGeometryReceipt'
       responses:
         '204':
           description: Deleted
+          headers:
+            X-Hub-Geometry-Revision:
+              $ref: '#/components/headers/GeometryRevision'
+            X-Hub-Geometry-Deleted:
+              $ref: '#/components/headers/GeometryDeleted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/GeometryWriteConflict'
         '404':
           $ref: '#/components/responses/NotFound'
         '401':
@@ -1025,6 +1054,11 @@ paths:
       responses:
         '201':
           description: Created
+          headers:
+            X-Hub-Geometry-Revision:
+              $ref: '#/components/headers/GeometryRevision'
+            X-Hub-Geometry-Payload-Sha256:
+              $ref: '#/components/headers/GeometryPayloadSha256'
           content:
             application/json:
               schema:
@@ -1037,8 +1071,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/GeometryWriteConflict'
       parameters:
       - $ref: '#/components/parameters/QuerySubdivide'
+      - $ref: '#/components/parameters/HeaderGeometryReceipt'
   /v2/fences/summary:
     get:
       tags: [fences]
@@ -1113,16 +1150,35 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '204':
           description: Updated successfully; no response body.
+          headers:
+            X-Hub-Geometry-Revision:
+              $ref: '#/components/headers/GeometryRevision'
+            X-Hub-Geometry-Payload-Sha256:
+              $ref: '#/components/headers/GeometryPayloadSha256'
+        '409':
+          $ref: '#/components/responses/GeometryWriteConflict'
       parameters:
       - $ref: '#/components/parameters/QuerySubdivide'
+      - $ref: '#/components/parameters/HeaderGeometryReceipt'
     delete:
       tags: [fences]
       operationId: deleteFence
       summary: Delete a fence
       description: Removes a fence from the hub.
+      parameters:
+      - $ref: '#/components/parameters/HeaderGeometryReceipt'
       responses:
         '204':
           description: Deleted
+          headers:
+            X-Hub-Geometry-Revision:
+              $ref: '#/components/headers/GeometryRevision'
+            X-Hub-Geometry-Deleted:
+              $ref: '#/components/headers/GeometryDeleted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/GeometryWriteConflict'
         '404':
           $ref: '#/components/responses/NotFound'
         '401':
@@ -1322,6 +1378,15 @@ components:
         hub's server-side permission registry instead of OAuth
         scope declarations in this OpenAPI document.
   parameters:
+    HeaderGeometryReceipt:
+      name: X-Hub-Geometry-Receipt
+      in: header
+      description: >
+        Request a commit receipt. Send exactly true once. The trusted workspace binding and
+        exact geometry readback grant are required in addition to the write permission.
+      schema:
+        type: string
+        enum: ['true']
     ZoneId:
       in: path
       name: zoneId
@@ -1398,7 +1463,33 @@ components:
       description: Use current geometric containment instead of membership maintained by fence timers.
       schema:
         type: boolean
+  headers:
+    GeometryRevision:
+      description: Positive decimal revision of the committed geometry transaction, when requested.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    GeometryPayloadSha256:
+      description: >
+        Lowercase SHA-256 of the UTF-8 bytes of the exact persisted payload rendered as
+        PostgreSQL jsonb text. Returned with a requested receipt for a create or update.
+      schema:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
+    GeometryDeleted:
+      description: Returned as true with a requested deletion receipt.
+      schema:
+        type: boolean
   responses:
+    GeometryWriteConflict:
+      description: >
+        The requested write conflicts with stored metadata or the exact commit receipt is unavailable.
+        For example, a pre-receipt resource may have no evidence for an otherwise identical update.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     IngestUnavailable:
       description: The Hub could not confirm durable acceptance. Retry using the same observation payload.
       content:

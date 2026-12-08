@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -457,6 +458,69 @@ func TestDexProviderIsolation(t *testing.T) {
 		}
 		a.status(t, http.MethodGet, path+"&fence_id="+auditFenceA, suite.readerToken, nil, http.StatusBadRequest)
 	})
+	t.Run("geometry_write_receipts_match_committed_payload_and_tombstone", func(t *testing.T) {
+		for _, fixture := range []struct {
+			kind, collection, foreignID string
+			payload                     map[string]any
+		}{
+			{"zone", "/v2/zones", auditZoneB, map[string]any{"type": "rfid", "position": pointPayload(13, 52)}},
+			{"fence", "/v2/fences", auditFenceB, map[string]any{"region": pointPayload(13, 52), "radius": 4}},
+		} {
+			t.Run(fixture.kind, func(t *testing.T) {
+				write := func(method, path, token string, payload any, wantStatus int) (http.Header, []byte) {
+					t.Helper()
+					status, headers, body := a.callWithGeometryReceipt(t, method, path, token, payload)
+					if status != wantStatus {
+						t.Fatalf("%s %s: got %d, want %d: %s", method, path, status, wantStatus, body)
+					}
+					return headers, body
+				}
+				readRevision := func(headers http.Header) int64 {
+					t.Helper()
+					revision, err := strconv.ParseInt(headers.Get("X-Hub-Geometry-Revision"), 10, 64)
+					if err != nil || revision <= 0 {
+						t.Fatalf("invalid geometry write revision: %v", err)
+					}
+					return revision
+				}
+				created, body := write(http.MethodPost, fixture.collection, suite.readerToken, fixture.payload, http.StatusCreated)
+				var item struct {
+					ID uuid.UUID `json:"id"`
+				}
+				if err := json.Unmarshal(body, &item); err != nil || item.ID == uuid.Nil {
+					t.Fatalf("decode ordinary create response: %s (%v)", body, err)
+				}
+				path := fixture.collection + "/" + item.ID.String()
+				same, _ := write(http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusNoContent)
+				digest := created.Get("X-Hub-Geometry-Payload-Sha256")
+				if len(digest) != 64 || same.Get("X-Hub-Geometry-Payload-Sha256") != digest || readRevision(same) != readRevision(created) {
+					t.Fatal("the idempotent write did not retain the exact recorded revision and digest")
+				}
+
+				fixture.payload["name"] = "Receipt test update"
+				updated, _ := write(http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusNoContent)
+				revision := readRevision(updated)
+				digestUpdated := updated.Get("X-Hub-Geometry-Payload-Sha256")
+				lookup := "/v2/geometry/configuration-revisions?" + fixture.kind + "_id=" + item.ID.String()
+				status, current := a.call(t, http.MethodGet, lookup, suite.readerToken, nil)
+				var receipts []gen.GeometryConfigurationRevision
+				if err := json.Unmarshal(current, &receipts); err != nil || status != http.StatusOK || len(receipts) != 1 ||
+					receipts[0].Revision == nil || *receipts[0].Revision != revision || receipts[0].PayloadSha256 == nil ||
+					*receipts[0].PayloadSha256 != digestUpdated || revision <= readRevision(created) || digestUpdated == digest {
+					t.Fatalf("updated write receipt disagrees with scoped readback: %s (%v)", current, err)
+				}
+				foreign, _ := write(http.MethodPut, fixture.collection+"/"+fixture.foreignID, suite.readerToken, fixture.payload, http.StatusNotFound)
+				denied, _ := write(http.MethodPut, fixture.collection+"/"+fixture.foreignID, suite.ownerToken, fixture.payload, http.StatusForbidden)
+				deleted, _ := write(http.MethodDelete, path, suite.readerToken, nil, http.StatusNoContent)
+				missing, _ := write(http.MethodDelete, path, suite.readerToken, nil, http.StatusNotFound)
+				if deleted.Get("X-Hub-Geometry-Deleted") != "true" || readRevision(deleted) <= revision ||
+					deleted.Get("X-Hub-Geometry-Payload-Sha256") != "" || foreign.Get("X-Hub-Geometry-Revision") != "" ||
+					denied.Get("X-Hub-Geometry-Revision") != "" || missing.Get("X-Hub-Geometry-Revision") != "" {
+					t.Fatal("write receipt returned unexpected deletion or authorization evidence")
+				}
+			})
+		}
+	})
 	t.Run("shared_partner_source_projects_in_each_workspace", func(t *testing.T) {
 		const alias = "partner-shared-source"
 		const latitude = 52.0
@@ -550,6 +614,35 @@ func (a *providerIsolationAudit) status(t *testing.T, method, path, token string
 	if status != expected {
 		t.Errorf("%s %s: status %d, want %d; response %s", method, path, status, expected, raw)
 	}
+}
+
+func (a *providerIsolationAudit) callWithGeometryReceipt(t *testing.T, method, path, token string, body any) (int, http.Header, []byte) {
+	t.Helper()
+	var raw []byte
+	if body != nil {
+		var err error
+		raw, err = json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, a.suite.appBaseURL+path, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hub-Geometry-Receipt", "true")
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, err = io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, response.Header, raw
 }
 
 func auditLocation(provider, zone, marker string) map[string]any {
