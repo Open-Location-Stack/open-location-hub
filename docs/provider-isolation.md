@@ -51,8 +51,12 @@ ID on every observation. The Hub rejects out-of-scope batches before metadata
 lookup, event publication, or Kafka append. Each workspace-bound location
 explicitly names one trackable the workspace owns and has assigned to that
 provider. A workspace-bound proximity request fails because the payload has
-no trackable ID. Zone ownership and live delivery have their own
-shared-hosting requirements.
+no trackable ID. Local-coordinate, RFID and iBeacon locations resolve their
+source zone within the workspace before the batch is accepted. Global sources
+may remain opaque for other location technologies. The live-location queue
+preserves the caller's workspace, so direct geofence evaluation and its
+logical membership updates use the owned fences. Live subscription delivery
+has a separate shared-hosting requirement.
 
 ## Provider REST ownership
 
@@ -95,3 +99,16 @@ zone-derived fence routes apply the workspace check to the requested zone.
 
 The dedicated Alder Pump Works pilot uses a single workspace. The shared Hub
 gate remains open until the isolation scenarios pass.
+
+## Signed workspace acceptance baseline
+
+The audit with two signed workspace bindings and owned PostgreSQL rows passed
+20 of 25 top-level scenarios. All nine collection endpoint checks passed.
+The operator view confirmed that an observation reached its own fence and
+never created membership in the overlapping fence owned by the other workspace.
+
+The five remaining failures cover an explicit foreign WebSocket filter and
+unfiltered location, motion, fence, and metadata delivery. The broad role
+grants in this fixture let requests reach workspace checks. A foreign UUID
+that returns HTTP 404 therefore meets the denial test without disclosing the
+existence of the resource.

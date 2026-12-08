@@ -26,6 +26,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"go.uber.org/zap"
 )
 
@@ -189,6 +191,14 @@ func (emptyIngressMetadata) GetWorkspaceTrackable(_ context.Context, arg sqlcgen
 		panic("unexpected workspace trackable lookup")
 	}
 	return sqlcgen.Trackable{Payload: []byte(`{"id":"` + ingressScopeAssetID + `","type":"virtual","location_providers":["provider-a"]}`)}, nil
+}
+
+func (emptyIngressMetadata) ResolveWorkspaceZoneID(context.Context, sqlcgen.ResolveWorkspaceZoneIDParams) (pgtype.UUID, error) {
+	return pgtype.UUID{}, pgx.ErrNoRows
+}
+
+func (emptyIngressMetadata) ListWorkspaceFences(context.Context, pgtype.Text) ([]sqlcgen.Fence, error) {
+	return nil, nil
 }
 
 func (emptyIngressMetadata) ListZones(context.Context) ([]sqlcgen.Zone, error) { return nil, nil }

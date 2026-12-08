@@ -50,6 +50,7 @@ func (s *Service) publishFenceObservation(ctx context.Context, location gen.Loca
 	if err != nil {
 		return err
 	}
+	workspace := geometryWorkspaceID(ctx)
 	members := []string{providerMembershipKey(location.ProviderId)}
 	if trackableEvents {
 		members = *location.Trackables
@@ -69,17 +70,19 @@ func (s *Service) publishFenceObservation(ctx context.Context, location gen.Loca
 			if _, ok := candidates[id]; ok {
 				continue
 			}
-			if fence, ok := s.fenceByID(ctx, id); ok {
-				if cache := s.metadataCache(); cache != nil && locationCRS(location) == "EPSG:4326" {
-					if world, ok := cache.current().worldFencesByID[id]; ok {
-						fence = world
+			if !workspace.Valid {
+				if fence, ok := s.fenceByID(ctx, id); ok {
+					if cache := s.metadataCache(); cache != nil && locationCRS(location) == "EPSG:4326" {
+						if world, ok := cache.current().worldFencesByID[id]; ok {
+							fence = world
+						}
 					}
+					candidates[id] = fence
+					continue
 				}
-				candidates[id] = fence
-			} else {
-				s.processingState().ClearInsideFence(member, id)
-				s.eventScheduler().schedule(fenceTimerKey(member, id), time.Time{}, nil)
 			}
+			s.processingState().ClearInsideFence(member, id)
+			s.eventScheduler().schedule(fenceTimerKey(member, id), time.Time{}, nil)
 		}
 		for id, fence := range candidates {
 			if cache := s.metadataCache(); cache != nil {

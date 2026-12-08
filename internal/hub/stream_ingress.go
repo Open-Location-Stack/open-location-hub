@@ -10,6 +10,7 @@ import (
 	"github.com/formation-res/open-location-hub/internal/auth"
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/ingest"
+	"github.com/jackc/pgx/v5"
 )
 
 const maxObservationBatch = 1024
@@ -25,6 +26,25 @@ func boundIngressProvider(ctx context.Context) string {
 
 func ingressProviderForbidden() *HTTPError {
 	return &HTTPError{Status: http.StatusForbidden, Type: "authorization_failed", Message: "observation provider is outside the caller's scope"}
+}
+
+func (s *Service) validateWorkspaceObservationSources(ctx context.Context, locations []gen.Location) error {
+	workspace := geometryWorkspaceID(ctx)
+	if !workspace.Valid {
+		return nil
+	}
+	for _, location := range locations {
+		crs := locationCRS(location)
+		if crs != "" && crs != "local" && location.ProviderType != "rfid" && location.ProviderType != "ibeacon" {
+			continue
+		}
+		if _, err := s.resolveWorkspaceZoneID(ctx, workspace, location.Source); errors.Is(err, pgx.ErrNoRows) {
+			return &HTTPError{Status: http.StatusForbidden, Type: "authorization_failed", Message: "observation source is outside the caller's workspace zones"}
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) validateExplicitTracks(ctx context.Context, locations []gen.Location) error {

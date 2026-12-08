@@ -203,6 +203,38 @@ func TestWorkspaceProviderREST(t *testing.T) {
 	call(http.MethodDelete, locs, tenantA, "", http.StatusNoContent)
 	call(http.MethodGet, a+"/location", tenantA, "", http.StatusNotFound)
 	call(http.MethodGet, b+"/location", tenantB, "", http.StatusOK)
+
+	const tracks = "/v2/trackables"
+	const idA = "00000000-0000-4000-8000-000000000311"
+	const idB = "00000000-0000-4000-8000-000000000312"
+	trackA, trackB := tracks+"/"+idA, tracks+"/"+idB
+	call(http.MethodPost, tracks, tenantA, `{"id":"`+idA+`","type":"virtual","location_providers":["workspace-a"],"properties":{"workspace_id":"workspace-b"}}`, http.StatusCreated)
+	call(http.MethodPost, tracks, tenantB, `{"id":"`+idB+`","type":"virtual","location_providers":["workspace-b"]}`, http.StatusCreated)
+	call(http.MethodGet, trackA, tenantA, "", http.StatusOK)
+	call(http.MethodGet, trackA, tenantB, "", http.StatusNotFound)
+	call(http.MethodPut, trackA, tenantA, `{"type":"virtual","location_providers":["workspace-b"]}`, http.StatusForbidden)
+	call(http.MethodPut, trackA, tenantB, `{"type":"virtual","location_providers":["workspace-b"]}`, http.StatusNotFound)
+	call(http.MethodDelete, trackA, tenantB, "", http.StatusNotFound)
+	var trackIDs []string
+	if err := json.Unmarshal(call(http.MethodGet, tracks, tenantA, "", http.StatusOK), &trackIDs); err != nil || !slices.Equal(trackIDs, []string{idA}) {
+		t.Fatalf("tenant trackable collection returned %v: %v", trackIDs, err)
+	}
+	location := func(id string) string {
+		return `{"provider_type":"gps","crs":"EPSG:4326","source":"shared-source","trackables":["` + id +
+			`"],"position":{"type":"Point","coordinates":[13.01,52]}}`
+	}
+	call(http.MethodPut, a+"/location", tenantA, location(idB), http.StatusForbidden)
+	call(http.MethodPut, a+"/location", tenantA, location(idA), http.StatusNoContent)
+	call(http.MethodPut, b+"/location", tenantB, location(idB), http.StatusNoContent)
+	call(http.MethodGet, trackB+"/motion", tenantA, "", http.StatusNotFound)
+	var motions []gen.TrackableMotion
+	if err := json.Unmarshal(call(http.MethodGet, tracks+"/motions", tenantA, "", http.StatusOK), &motions); err != nil || len(motions) != 1 || motions[0].Id != idA {
+		t.Fatalf("tenant motion collection returned %+v: %v", motions, err)
+	}
+	call(http.MethodDelete, tracks, tenantA, "", http.StatusNoContent)
+	call(http.MethodGet, trackA, tenantA, "", http.StatusNotFound)
+	call(http.MethodGet, trackB+"/motion", tenantB, "", http.StatusOK)
+
 	call(http.MethodDelete, providers, tenantA, "", http.StatusNoContent)
 	list(tenantA)
 	list(operator, "workspace-b")

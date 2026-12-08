@@ -1280,6 +1280,9 @@ func (s *Service) ProcessLocations(ctx context.Context, locations []gen.Location
 	if err := s.validateExplicitTracks(ctx, locations); err != nil {
 		return err
 	}
+	if err := s.validateWorkspaceObservationSources(ctx, locations); err != nil {
+		return err
+	}
 	if s.cfg.AppendObservations != nil {
 		return s.appendLocations(ctx, locations)
 	}
@@ -1684,7 +1687,8 @@ func (s *Service) processDecisionLocation(ctx context.Context, location gen.Loca
 func (s *Service) processDecisionLocationBatch(ctx context.Context, batch []derivedLocationWork) error {
 	var batchErr error
 	for _, work := range batch {
-		stageCtx, span := s.telemetry().StartSpan(work.Context, "hub.process.decision_location",
+		workCtx := queuedLocationContext(ctx, work.Context)
+		stageCtx, span := s.telemetry().StartSpan(workCtx, "hub.process.decision_location",
 			attribute.String("provider_id", work.Location.ProviderId),
 			attribute.String("source", work.Location.Source),
 		)
@@ -1751,7 +1755,7 @@ func (s *Service) processDerivedLocation(ctx context.Context, location gen.Locat
 }
 
 func (s *Service) enqueueCollisionWork(ctx context.Context, motions []gen.TrackableMotion) error {
-	if !s.cfg.CollisionsEnabled || len(motions) == 0 {
+	if !s.cfg.CollisionsEnabled || len(motions) == 0 || trackableWorkspace(ctx).Valid {
 		return nil
 	}
 	if s.collisionQueue == nil {
@@ -2021,6 +2025,16 @@ func (s *Service) locationToLocal(ctx context.Context, wgs84Location gen.Locatio
 }
 
 func (s *Service) zoneForLocationSource(ctx context.Context, location gen.Location) (gen.Zone, error) {
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		id, err := s.resolveWorkspaceZoneID(ctx, workspace, location.Source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return gen.Zone{}, notFound("location source zone not found")
+		}
+		if err != nil {
+			return gen.Zone{}, err
+		}
+		return s.GetZone(ctx, uuid.UUID(id.Bytes))
+	}
 	if cache := s.metadataCache(); cache != nil {
 		if zone, ok := cache.ZoneBySource(location.Source); ok {
 			return zone, nil
@@ -2050,6 +2064,21 @@ func (s *Service) invalidateZoneTransform(zoneID string) {
 }
 
 func (s *Service) fenceCandidatesForLocation(ctx context.Context, location gen.Location) ([]gen.Fence, error) {
+	if geometryWorkspaceID(ctx).Valid {
+		fences, err := s.ListFences(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if cache := s.metadataCache(); cache != nil && locationCRS(location) == "EPSG:4326" {
+			snapshot := cache.current()
+			for i, fence := range fences {
+				if projected, ok := snapshot.worldFencesByID[fence.Id.String()]; ok {
+					fences[i] = projected
+				}
+			}
+		}
+		return fences, nil
+	}
 	if cache := s.metadataCache(); cache != nil {
 		radius := 0.0
 		for _, id := range stringSliceValue(location.Trackables) {

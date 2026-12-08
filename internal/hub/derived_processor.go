@@ -7,7 +7,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/formation-res/open-location-hub/internal/auth"
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
+	"github.com/formation-res/open-location-hub/internal/observability"
+	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -18,6 +21,25 @@ type derivedLocationWork struct {
 	Context    context.Context
 	Location   gen.Location
 	EnqueuedAt time.Time
+}
+
+func queuedLocationContext(worker, request context.Context) context.Context {
+	if request == nil {
+		return worker
+	}
+	// Retain the verified caller's authority while the worker owns cancellation.
+	if principal, ok := auth.PrincipalFromContext(request); ok {
+		if _, bound := principal.Scope(); bound {
+			worker = auth.WithPrincipal(worker, principal)
+		}
+	}
+	if transport := observability.IngestTransportFromContext(request); transport != "unknown" {
+		worker = observability.WithIngestTransport(worker, transport)
+	}
+	if span := oteltrace.SpanContextFromContext(request); span.IsValid() {
+		worker = oteltrace.ContextWithSpanContext(worker, span)
+	}
+	return worker
 }
 
 type collisionWork struct {
@@ -222,7 +244,7 @@ func (p *derivedLocationProcessor) run(ctx context.Context) {
 			if !work.EnqueuedAt.IsZero() {
 				p.service.telemetry().RecordQueueWait(work.Context, p.label, time.Since(work.EnqueuedAt))
 			}
-			if err := p.onProcess(ctx, work.Location); err != nil {
+			if err := p.onProcess(queuedLocationContext(ctx, work.Context), work.Location); err != nil {
 				p.logger.Warn(p.label+" processing failed", zap.Any("context", work.Context), zap.Error(err), zap.String("provider_id", work.Location.ProviderId), zap.String("source", work.Location.Source))
 			}
 		}

@@ -44,11 +44,7 @@ func (s *Service) canonicalWorkspaceFenceZone(ctx context.Context, workspace pgt
 	if strings.TrimSpace(*reference) == "" {
 		return nil, badRequest("zone_id must identify a zone in the workspace")
 	}
-	params := sqlcgen.ResolveWorkspaceZoneIDParams{WorkspaceID: workspace, Reference: textParam(reference)}
-	if zoneID, err := uuid.Parse(*reference); err == nil {
-		params.ZoneID = uuidParam(zoneID)
-	}
-	resolved, err := s.queries.ResolveWorkspaceZoneID(ctx, params)
+	resolved, err := s.resolveWorkspaceZoneID(ctx, workspace, *reference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, notFound("zone not found")
 	}
@@ -61,6 +57,14 @@ func (s *Service) canonicalWorkspaceFenceZone(ctx context.Context, workspace pgt
 	}
 	doc["zone_id"] = json.RawMessage(strconv.Quote(uuid.UUID(resolved.Bytes).String()))
 	return json.Marshal(doc)
+}
+
+func (s *Service) resolveWorkspaceZoneID(ctx context.Context, workspace pgtype.Text, reference string) (pgtype.UUID, error) {
+	params := sqlcgen.ResolveWorkspaceZoneIDParams{WorkspaceID: workspace, Reference: textParam(&reference)}
+	if zoneID, err := uuid.Parse(reference); err == nil {
+		params.ZoneID = uuidParam(zoneID)
+	}
+	return s.queries.ResolveWorkspaceZoneID(ctx, params)
 }
 
 func geometryWriteError(workspace pgtype.Text, err error) error {

@@ -60,8 +60,12 @@ func TestDexProviderIsolation(t *testing.T) {
 		}
 	})
 	t.Run("cross_provider_path_reads_denied_both_directions", func(t *testing.T) {
-		a.status(t, http.MethodGet, "/v2/providers/"+auditProviderB, suite.readerToken, nil, http.StatusForbidden)
-		a.status(t, http.MethodGet, "/v2/providers/"+auditProviderA, suite.ownerToken, nil, http.StatusForbidden)
+		for _, target := range []struct{ provider, token string }{{auditProviderB, suite.readerToken}, {auditProviderA, suite.ownerToken}} {
+			status, body := a.call(t, http.MethodGet, "/v2/providers/"+target.provider, target.token, nil)
+			if status != http.StatusForbidden && status != http.StatusNotFound {
+				t.Errorf("foreign provider read returned %d: %s", status, body)
+			}
+		}
 	})
 	t.Run("cross_provider_path_writes_denied", func(t *testing.T) {
 		a.status(t, http.MethodPut, "/v2/providers/"+auditProviderB+"/location", suite.readerToken, auditLocation(auditProviderB, auditZoneB, t.Name()), http.StatusForbidden)
@@ -214,8 +218,10 @@ func TestDexProviderIsolation(t *testing.T) {
 		a.status(t, http.MethodDelete, "/v2/providers/locations", suite.adminToken, nil, http.StatusNoContent)
 		a.status(t, http.MethodPut, "/v2/providers/"+auditProviderA+"/location", suite.readerToken, auditLocation(auditProviderA, auditZoneA, t.Name()), http.StatusNoContent)
 		deadline := time.Now().Add(3 * time.Second)
+		ownFenceSeen := false
 		for time.Now().Before(deadline) {
-			status, raw := a.call(t, http.MethodGet, "/v2/providers/"+auditProviderA+"/fences", suite.readerToken, nil)
+			// Use the operator view so filtering the tenant's results cannot mask an invalid membership.
+			status, raw := a.call(t, http.MethodGet, "/v2/providers/"+auditProviderA+"/fences", suite.adminToken, nil)
 			if status != http.StatusOK {
 				t.Fatalf("own provider's fences returned %d", status)
 			}
@@ -223,7 +229,11 @@ func TestDexProviderIsolation(t *testing.T) {
 				t.Error("A's location was evaluated against B's fence and its nested read exposed that fence")
 				return
 			}
+			ownFenceSeen = ownFenceSeen || strings.Contains(string(raw), auditFenceA)
 			time.Sleep(25 * time.Millisecond)
+		}
+		if !ownFenceSeen {
+			t.Fatal("the provider observation never reached its own overlapping fence")
 		}
 	})
 	t.Run("bulk_delete_cannot_erase_foreign_location", func(t *testing.T) {
