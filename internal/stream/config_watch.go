@@ -26,6 +26,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// ErrConfigurationBehind signals that the reachable PostgreSQL head has
+// advanced beyond the local watcher's allowed staleness window.
+var ErrConfigurationBehind = errors.New("configuration watcher is behind PostgreSQL")
+
 const configMaxParts = 128
 const configCacheShards = 64
 
@@ -309,7 +313,7 @@ func (w *ConfigurationWatch) Run(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("configuration freshness could not be verified within %s: %w", w.maxStale, err)
 			}
-			return fmt.Errorf("configuration revision %d is stale, PostgreSQL is at %d", current, head)
+			return fmt.Errorf("configuration revision %d is stale, PostgreSQL is at %d: %w", current, head, ErrConfigurationBehind)
 		}
 		nextCheck = time.Now().Add(interval)
 	}

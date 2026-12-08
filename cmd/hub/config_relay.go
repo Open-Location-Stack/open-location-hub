@@ -14,6 +14,10 @@ import (
 )
 
 func runConfigRelay(ctx context.Context) error {
+	return serveWorker(ctx, "config-relay", runConfigRelaySession)
+}
+
+func runConfigRelaySession(ctx context.Context, ready func(bool)) error {
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return fmt.Errorf("load configuration relay settings: %w", err)
@@ -49,12 +53,14 @@ func runConfigRelay(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize configuration relay telemetry: %w", err)
 	}
-	defer func() { _ = telemetry.Shutdown(context.WithoutCancel(ctx)) }()
+	defer shutdownWorkerTelemetry(ctx, telemetry)
 	ctx = observability.WithRuntime(ctx, telemetry)
 	relay, err := stream.OpenConfigRelay(ctx, cfg.KafkaShadow, db, hubID, topic, history)
 	if err != nil {
 		return fmt.Errorf("initialize configuration relay: %w", err)
 	}
 	defer relay.Close()
-	return serveWorker(ctx, relay.Run)
+	ready(true)
+	defer ready(false)
+	return relay.Run(ctx)
 }

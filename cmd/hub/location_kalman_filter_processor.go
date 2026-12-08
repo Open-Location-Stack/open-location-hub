@@ -15,6 +15,10 @@ import (
 )
 
 func runLocationKalmanFilterProcessor(ctx context.Context) error {
+	return serveWorker(ctx, "location-kalman-filter-processor", runLocationKalmanFilterProcessorSession)
+}
+
+func runLocationKalmanFilterProcessorSession(ctx context.Context, ready func(bool)) error {
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return fmt.Errorf("load location-kalman-filter-processor config: %w", err)
@@ -36,7 +40,7 @@ func runLocationKalmanFilterProcessor(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize estimator telemetry: %w", err)
 	}
-	defer func() { _ = telemetry.Shutdown(context.WithoutCancel(ctx)) }()
+	defer shutdownWorkerTelemetry(ctx, telemetry)
 	ctx = observability.WithRuntime(ctx, telemetry)
 	group, workerCtx := errgroup.WithContext(ctx)
 	var estimatorConfiguration *stream.EstimatorConfiguration
@@ -71,13 +75,11 @@ func runLocationKalmanFilterProcessor(ctx context.Context) error {
 		return fmt.Errorf("initialize estimator: %w", err)
 	}
 	defer worker.Close()
+	var watch func(context.Context) error
 	if estimatorConfiguration != nil {
-		group.Go(func() error { return estimatorConfiguration.Watch.Run(workerCtx) })
+		watch = estimatorConfiguration.Watch.Run
 	}
-	group.Go(func() error {
-		return serveWorker(workerCtx, func(context.Context) error { return worker.Run() })
-	})
-	return group.Wait()
+	return runWatchedWorker(group, workerCtx, ready, worker.Run, watch)
 }
 
 func workerEnv(name, fallback string) string {

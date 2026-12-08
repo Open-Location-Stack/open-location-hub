@@ -106,6 +106,12 @@ the processor observes it still stops the worker for explicit recovery.
 The Compose defaults give each Kafka event log a six-hour retention window
 with independent overrides.
 
+Each processor supervises its Kafka session and any PostgreSQL configuration
+watch as one unit. On a recoverable failure it closes those clients and opens
+a new session. The replacement uses the same group, transaction identity, and
+checkpoint topics. Liveness stays available during this recovery. Readiness
+tracks whether the worker has started a session after its dependency checks.
+
 ### Gateway delivery
 
 Each gateway reads every partition of its configured delivery topics for its

@@ -3,16 +3,20 @@ package main
 import (
 	"context"
 	"fmt"
-	"golang.org/x/sync/errgroup"
 	"os"
 	"strings"
 
 	"github.com/formation-res/open-location-hub/internal/config"
 	"github.com/formation-res/open-location-hub/internal/observability"
 	"github.com/formation-res/open-location-hub/internal/stream"
+	"golang.org/x/sync/errgroup"
 )
 
 func runCollisionProcessor(ctx context.Context) error {
+	return serveWorker(ctx, "collision-processor", runCollisionProcessorSession)
+}
+
+func runCollisionProcessorSession(ctx context.Context, ready func(bool)) error {
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return fmt.Errorf("load collision-processor config: %w", err)
@@ -31,7 +35,7 @@ func runCollisionProcessor(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize collision pair worker telemetry: %w", err)
 	}
-	defer func() { _ = telemetry.Shutdown(context.WithoutCancel(ctx)) }()
+	defer shutdownWorkerTelemetry(ctx, telemetry)
 	ctx = observability.WithRuntime(ctx, telemetry)
 	input := workerEnv("KAFKA_ESTIMATE_TOPIC", "location-hub.motion-estimates.v1")
 	output := workerEnv("KAFKA_COLLISION_TRANSITION_TOPIC", "location-hub.collision-transitions.v1")
@@ -53,7 +57,5 @@ func runCollisionProcessor(ctx context.Context) error {
 		return fmt.Errorf("initialize collision pair worker: %w", err)
 	}
 	defer worker.Close()
-	group.Go(func() error { return watch.Run(workerCtx) })
-	group.Go(func() error { return serveWorker(workerCtx, func(context.Context) error { return worker.Run() }) })
-	return group.Wait()
+	return runWatchedWorker(group, workerCtx, ready, worker.Run, watch.Run)
 }

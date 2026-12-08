@@ -12,6 +12,10 @@ import (
 )
 
 func runIngressLocationProcessor(ctx context.Context) error {
+	return serveWorker(ctx, "ingress-location-processor", runIngressLocationProcessorSession)
+}
+
+func runIngressLocationProcessorSession(ctx context.Context, ready func(bool)) error {
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return fmt.Errorf("load ingress-location-processor config: %w", err)
@@ -39,12 +43,14 @@ func runIngressLocationProcessor(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize ingress-location-processor telemetry: %w", err)
 	}
-	defer func() { _ = telemetry.Shutdown(context.WithoutCancel(ctx)) }()
+	defer shutdownWorkerTelemetry(ctx, telemetry)
 	ctx = observability.WithRuntime(ctx, telemetry)
 	router, err := stream.OpenIngressLocationProcessor(ctx, cfg.KafkaShadow, outputTopic, group, instance)
 	if err != nil {
 		return fmt.Errorf("initialize asset router: %w", err)
 	}
 	defer router.Close()
-	return serveWorker(ctx, router.Run)
+	ready(true)
+	defer ready(false)
+	return router.Run(ctx)
 }
