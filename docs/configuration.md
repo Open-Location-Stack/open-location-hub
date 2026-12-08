@@ -82,6 +82,24 @@ The API principal needs Write on observations, Read on each subscribed
 topic, and Kafka transaction access under the `location-hub.ingress.`
 prefix. The Helm broker chart grants these permissions.
 
+### Worker health and recovery
+
+Set `HUB_WORKER_HEALTH_ADDR` to bind a private HTTP listener for the Ingress
+Location Processor, Location Kalman Filter Processor, Geofence Processor,
+Collision Processor, or configuration relay. `GET /healthz` reports process
+liveness even while dependencies are unavailable. `GET /readyz` returns 503
+until the dependency checks pass and a worker session starts. It returns 503
+again when a session ends and while the worker reconnects. Consumer group
+partition assignment and checkpoint restore take place inside the session.
+Readiness does not report whether each partition has caught up.
+
+A transient Kafka, PostgreSQL, or network error closes the session and opens
+fresh connections after a jittered delay. Backoff grows from 250 milliseconds
+to 10 seconds, and stops on shutdown. Existing group offsets and checkpoint
+stores still govern restart. An expired offset, incompatible checkpoint,
+invalid configuration, or authentication failure stops the worker for
+operator action.
+
 ### Ingress Location Processor
 
 Start `open-location-hub ingress-location-processor` as a separate process. It uses the same
@@ -127,9 +145,10 @@ Set `HUB_CONFIG_READ_URL` to enable revision-aware selection. Use a dedicated
 PostgreSQL role with read access to `hub_metadata`, `hub_config_head`,
 `trackables`, `providers`, and `zones`. Supply the persisted `HUB_ID` and give the
 worker read access to `KAFKA_CONFIG_TOPIC`. Each replica loads a consistent
-snapshot and follows the same committed configuration topic. It stops if it
-cannot verify that the active revision is current within
-`HUB_CONFIG_MAX_STALE` (default `30s`).
+snapshot and follows the same committed configuration topic. If its watch
+falls behind the PostgreSQL head for `HUB_CONFIG_MAX_STALE` (default `30s`),
+it closes the session and opens a fresh snapshot. Invalid configuration or a
+database revision that moved backwards requires operator action.
 
 Use fresh checkpoint and output topics when first enabling this mode.
 Replicas must use the same mode, topic names and candidate lifetimes.
@@ -148,9 +167,9 @@ publish to `KAFKA_CONFIG_TOPIC`.
 
 The processor waits up to five seconds per fetched batch for its watcher to
 reach the input motion estimate's configuration revision. A shorter
-`HUB_CONFIG_MAX_STALE` reduces that wait. A timeout stops the processor
-before the batch commits, so a replacement can retry from the committed
-offsets.
+`HUB_CONFIG_MAX_STALE` reduces that wait. A timeout ends the session before
+the batch commits. The worker opens a fresh session and retries from the
+committed offsets.
 
 | Setting | Default | Use |
 | --- | --- | --- |

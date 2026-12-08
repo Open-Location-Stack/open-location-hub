@@ -7,15 +7,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/formation-res/open-location-hub/internal/storage/postgres"
-	"golang.org/x/sync/errgroup"
-
 	"github.com/formation-res/open-location-hub/internal/config"
 	"github.com/formation-res/open-location-hub/internal/observability"
+	"github.com/formation-res/open-location-hub/internal/storage/postgres"
 	"github.com/formation-res/open-location-hub/internal/stream"
+	"golang.org/x/sync/errgroup"
 )
 
 func runGeofenceProcessor(ctx context.Context) error {
+	return serveWorker(ctx, "geofence-processor", runGeofenceProcessorSession)
+}
+
+func runGeofenceProcessorSession(ctx context.Context, ready func(bool)) error {
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return fmt.Errorf("load geofence-processor config: %w", err)
@@ -34,7 +37,7 @@ func runGeofenceProcessor(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize fence worker telemetry: %w", err)
 	}
-	defer func() { _ = telemetry.Shutdown(context.WithoutCancel(ctx)) }()
+	defer shutdownWorkerTelemetry(ctx, telemetry)
 	ctx = observability.WithRuntime(ctx, telemetry)
 	input := workerEnv("KAFKA_ESTIMATE_TOPIC", "location-hub.motion-estimates.v1")
 	output := workerEnv("KAFKA_FENCE_TRANSITION_TOPIC", "location-hub.fence-transitions.v1")
@@ -50,9 +53,7 @@ func runGeofenceProcessor(ctx context.Context) error {
 		return fmt.Errorf("initialize fence worker: %w", err)
 	}
 	defer worker.Close()
-	group.Go(func() error { return watch.Run(workerCtx) })
-	group.Go(func() error { return serveWorker(workerCtx, func(context.Context) error { return worker.Run() }) })
-	return group.Wait()
+	return runWatchedWorker(group, workerCtx, ready, worker.Run, watch.Run)
 }
 
 func openSpatialConfiguration(ctx context.Context, cfg config.Config) (*stream.ConfigurationWatch, func(), error) {
