@@ -20,6 +20,12 @@
 {{- if and (has .Values.auth.mode (list "oidc" "hybrid")) (not .Values.dev.insecureLocal) (not (hasPrefix "https://" .Values.auth.issuer)) -}}
 {{- fail "OIDC and hybrid mode require a TLS issuer URL" -}}
 {{- end -}}
+{{- if and .Values.auth.workspaceBindings (not (and .Values.auth.issuer .Values.auth.audience)) -}}
+{{- fail "auth.workspaceBindings requires auth.issuer and auth.audience" -}}
+{{- end -}}
+{{- if and .Values.mqtt.trustedLocationProviders (not .Values.auth.workspaceBindings) -}}
+{{- fail "mqtt.trustedLocationProviders requires auth.workspaceBindings" -}}
+{{- end -}}
 {{- if and .Values.ingress.enabled (not (and .Values.ingress.host .Values.ingress.tlsSecret)) -}}
 {{- fail "Ingress requires a hostname and TLS Secret" -}}
 {{- end -}}

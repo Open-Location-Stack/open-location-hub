@@ -31,6 +31,17 @@ controller access to the API port. For a shared Collector, set
 `telemetry.metricsEndpoint` to its OTLP metrics URL and
 `telemetry.deployment` to the stack name.
 
+For a shared Hub, set `auth.workspaceBindings: true` and add
+`scope-bindings.json` to the Secret named by `auth.filesSecret`. Supply the
+exact issuer and audience in `auth.issuer` and `auth.audience`. The
+[auth guide](../../docs/auth.md) describes the binding file.
+
+If partners send observations over MQTT, configure broker credentials and
+exact publish ACLs for their provider's location input topic before setting
+`mqtt.trustedLocationProviders`. Give partner credentials write access only
+to their assigned input topic. Follow the [MQTT guide](../../specifications/omlox/mqtt.md)
+for the broker trust boundary.
+
 The script reads and stores an immutable database binding in the target
 namespace. If `DB_MODE` is omitted it uses the recorded mode, or selects
 external when existing database Secret names are supplied. Otherwise it

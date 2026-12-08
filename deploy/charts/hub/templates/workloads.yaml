@@ -147,6 +147,14 @@ spec:
               value: {{ $root.Values.auth.rolesClaim | quote }}
             - name: AUTH_PERMISSIONS_FILE
               value: /etc/location-hub/auth/permissions.yaml
+            {{- if $root.Values.auth.workspaceBindings }}
+            - name: AUTH_SCOPE_BINDINGS_FILE
+              value: /etc/location-hub/auth/scope-bindings.json
+            {{- end }}
+            {{- with $root.Values.mqtt.trustedLocationProviders }}
+            - name: MQTT_TRUSTED_LOCATION_PROVIDERS
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- if gt (int $root.Values.kafka.fenceReplicas) 0 }}
             - name: KAFKA_GATEWAY_FENCE_TOPIC
               value: {{ $root.Values.kafka.topics.fenceTransitions | quote }}

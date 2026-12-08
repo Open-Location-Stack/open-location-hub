@@ -26,8 +26,10 @@ auth:
   rolesClaim: groups
   filesSecret: ""
   staticPublicKeys: /etc/location-hub/auth/public.pem
+  workspaceBindings: false
 mqtt:
   secret: ""
+  trustedLocationProviders: []
 kafka:
   enabled: true
   brokers: ""
