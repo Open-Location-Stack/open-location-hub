@@ -110,15 +110,13 @@ subscriptions require a verified mapping for every participant.
 The dedicated Alder Pump Works pilot uses a single workspace. The shared Hub
 gate remains open until the isolation scenarios pass.
 
-## Signed workspace acceptance baseline
+## Signed workspace acceptance
 
-The audit with two signed workspace bindings and owned PostgreSQL rows passed
-20 of 25 top-level scenarios. All nine collection endpoint checks passed.
-The operator view confirmed that an observation reached its own fence and
-never created membership in the overlapping fence owned by the other workspace.
-
-The five remaining failures cover an explicit foreign WebSocket filter and
-unfiltered location, motion, fence, and metadata delivery. The broad role
-grants in this fixture let requests reach workspace checks. A foreign UUID
-that returns HTTP 404 therefore meets the denial test without disclosing the
-existence of the resource.
+The audit with two signed Dex workspace bindings and owned PostgreSQL rows
+passed all 25 scenarios, including nine collection endpoint checks and
+the live WebSocket checks for provider filters and location, motion, fence,
+and metadata updates. The operator view confirmed that an observation reached
+its own fence without creating membership in the other workspace's overlapping
+fence. The broad role grants in this fixture let requests reach workspace
+checks. A lookup for a foreign UUID can return HTTP 404 without disclosing
+whether the resource exists.

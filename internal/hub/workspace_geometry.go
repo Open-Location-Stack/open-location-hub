@@ -30,6 +30,17 @@ func geometryWorkspaceID(ctx context.Context) pgtype.Text {
 	return pgtype.Text{String: id, Valid: id != ""}
 }
 
+// CanReadWorkspaceZoneSource reports whether the caller's workspace owns the
+// zone selected by a UUID or exact source alias.
+func (s *Service) CanReadWorkspaceZoneSource(ctx context.Context, reference string) bool {
+	workspace := geometryWorkspaceID(ctx)
+	if !workspace.Valid || reference == "" {
+		return false
+	}
+	_, err := s.resolveWorkspaceZoneID(ctx, workspace, reference)
+	return err == nil
+}
+
 func (s *Service) canonicalWorkspaceFenceZone(ctx context.Context, workspace pgtype.Text, fence gen.Fence, payload []byte) ([]byte, error) {
 	if !workspace.Valid {
 		return payload, nil
