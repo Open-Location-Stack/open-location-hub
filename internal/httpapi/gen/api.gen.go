@@ -5711,6 +5711,20 @@ func (response CreateFence403JSONResponse) VisitCreateFenceResponse(w http.Respo
 	return err
 }
 
+type CreateFence404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CreateFence404JSONResponse) VisitCreateFenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetFencesSummaryRequestObject struct {
 	Params GetFencesSummaryParams
 }

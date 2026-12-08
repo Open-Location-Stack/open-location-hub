@@ -67,6 +67,18 @@ Provider-to-trackable and logical provider-to-fence reads apply ownership on
 both the requested provider and returned metadata. Geometric queries also
 depend on the scope of the projection and fence catalog used for evaluation.
 
+## Zone and fence metadata
+
+Workspace-bound callers create zones and fences under the workspace in their
+trusted identity binding. Reads, writes, summaries, and collection deletion
+use the stored workspace owner. A fence's `zone_id` can be a UUID or exact
+foreign ID in the same workspace. The stored fence uses the zone UUID, and
+PostgreSQL checks that both objects have the same owner. An operator editing an
+owned fence resolves its zone using the fence's stored workspace. Delete local
+fences before removing the zone they reference. Legacy geometry
+with no owner is visible through unscoped operations. The zone transform and
+zone-derived fence routes apply the workspace check to the requested zone.
+
 ## Required for shared hosting
 
 - Resolve workspace and provider grants from the verified caller and a

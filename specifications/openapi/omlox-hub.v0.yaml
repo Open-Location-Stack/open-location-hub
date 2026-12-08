@@ -61,7 +61,7 @@ paths:
       tags: [zones]
       operationId: deleteZones
       summary: Delete all zones
-      description: Removes all zones known to the hub.
+      description: Removes zones visible to the caller. A workspace-bound caller can remove only zones in that workspace.
       responses:
         '204':
           description: Deleted
@@ -76,7 +76,8 @@ paths:
       description: |
         Creates a zone definition. The request may describe either a fully
         configured zone or an incomplete zone announcement with
-        `incomplete_configuration=true`.
+        `incomplete_configuration=true`. For a workspace-bound caller, the
+        Hub assigns the zone to the caller's trusted workspace.
       requestBody:
         required: true
         content:
@@ -950,7 +951,7 @@ paths:
       tags: [fences]
       operationId: deleteFences
       summary: Delete all fences
-      description: Removes all fences known to the hub.
+      description: Removes fences visible to the caller. A workspace-bound caller can remove only fences in that workspace.
       responses:
         '204':
           description: Deleted
@@ -962,7 +963,11 @@ paths:
       tags: [fences]
       operationId: createFence
       summary: Create a fence
-      description: Creates a fence used for derived region-entry and region-exit processing.
+      description: |
+        Creates a fence used for derived region-entry and region-exit processing.
+        The Hub assigns fences created by a workspace-bound caller to that
+        workspace. Any `zone_id` must match a zone UUID or foreign ID there.
+        The Hub stores the canonical zone UUID.
       requestBody:
         required: true
         content:
@@ -978,6 +983,8 @@ paths:
                 $ref: '#/components/schemas/Fence'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1040,7 +1047,7 @@ paths:
       tags: [fences]
       operationId: updateFence
       summary: Update a fence
-      description: Replaces the stored fence document for the supplied UUID.
+      description: Replaces the stored fence document for the supplied UUID. For a workspace-bound caller, any supplied `zone_id` must match a zone UUID or foreign ID in the caller's workspace.
       requestBody:
         required: true
         content:

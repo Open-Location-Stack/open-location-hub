@@ -323,12 +323,17 @@ func (s *Service) emitMetadataChange(change MetadataChange) {
 	s.bus.Emit(event)
 }
 
-// ListZones returns all zones known to the hub.
+// ListZones returns zones visible to the caller's workspace, if bound.
 func (s *Service) ListZones(ctx context.Context) ([]gen.Zone, error) {
-	if cache := s.metadataCache(); cache != nil {
+	var items []sqlcgen.Zone
+	var err error
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		items, err = s.queries.ListWorkspaceZones(ctx, workspace)
+	} else if cache := s.metadataCache(); cache != nil {
 		return cache.ListZones(), nil
+	} else {
+		items, err = s.queries.ListZones(ctx)
 	}
-	items, err := s.queries.ListZones(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -343,20 +348,22 @@ func (s *Service) ListZones(ctx context.Context) ([]gen.Zone, error) {
 	return out, nil
 }
 
-// CreateZone validates and stores a new zone document.
+// CreateZone validates and stores a new zone for the caller's workspace, if bound.
 func (s *Service) CreateZone(ctx context.Context, body json.RawMessage) (gen.Zone, error) {
 	zone, payload, err := normalizeZone(body, uuid.Nil)
 	if err != nil {
 		return gen.Zone{}, err
 	}
+	workspace := geometryWorkspaceID(ctx)
 	row, err := s.queries.CreateZone(ctx, sqlcgen.CreateZoneParams{
-		ID:        uuidParam(zone.Id),
-		Type:      zone.Type,
-		ForeignID: textParam(zone.ForeignId),
-		Payload:   payload,
+		ID:          uuidParam(zone.Id),
+		Type:        zone.Type,
+		ForeignID:   textParam(zone.ForeignId),
+		Payload:     payload,
+		WorkspaceID: workspace,
 	})
 	if err != nil {
-		return gen.Zone{}, translateDBError(err)
+		return gen.Zone{}, geometryWriteError(workspace, err)
 	}
 	zone, err = decodePayload[gen.Zone](row.Payload)
 	if err == nil {
@@ -374,35 +381,45 @@ func (s *Service) CreateZone(ctx context.Context, body json.RawMessage) (gen.Zon
 	return zone, err
 }
 
-// GetZone returns a single zone by identifier.
+// GetZone returns a single zone visible to the caller's workspace, if bound.
 func (s *Service) GetZone(ctx context.Context, id openapi_types.UUID) (gen.Zone, error) {
-	if cache := s.metadataCache(); cache != nil {
+	var row sqlcgen.Zone
+	var err error
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		row, err = s.queries.GetWorkspaceZone(ctx, sqlcgen.GetWorkspaceZoneParams{WorkspaceID: workspace, ID: uuidParam(id)})
+	} else if cache := s.metadataCache(); cache != nil {
 		if zone, ok := cache.ZoneByID(id.String()); ok {
 			return zone, nil
 		}
 		return gen.Zone{}, notFound("zone not found")
+	} else {
+		row, err = s.queries.GetZone(ctx, uuidParam(id))
 	}
-	row, err := s.queries.GetZone(ctx, uuidParam(id))
 	if err != nil {
 		return gen.Zone{}, translateDBError(err)
 	}
 	return decodePayload[gen.Zone](row.Payload)
 }
 
-// UpdateZone validates and replaces an existing zone document.
+// UpdateZone replaces a zone document visible to the caller's workspace, if bound.
 func (s *Service) UpdateZone(ctx context.Context, id openapi_types.UUID, body json.RawMessage) (gen.Zone, error) {
 	zone, payload, err := normalizeZone(body, uuid.UUID(id))
 	if err != nil {
 		return gen.Zone{}, err
 	}
-	row, err := s.queries.UpdateZone(ctx, sqlcgen.UpdateZoneParams{
-		ID:        uuidParam(id),
-		Type:      zone.Type,
-		ForeignID: textParam(zone.ForeignId),
-		Payload:   payload,
-	})
+	var row sqlcgen.Zone
+	workspace := geometryWorkspaceID(ctx)
+	if workspace.Valid {
+		row, err = s.queries.UpdateWorkspaceZone(ctx, sqlcgen.UpdateWorkspaceZoneParams{
+			WorkspaceID: workspace, ID: uuidParam(id), Type: zone.Type, ForeignID: textParam(zone.ForeignId), Payload: payload,
+		})
+	} else {
+		row, err = s.queries.UpdateZone(ctx, sqlcgen.UpdateZoneParams{
+			ID: uuidParam(id), Type: zone.Type, ForeignID: textParam(zone.ForeignId), Payload: payload,
+		})
+	}
 	if err != nil {
-		return gen.Zone{}, translateDBError(err)
+		return gen.Zone{}, geometryWriteError(workspace, err)
 	}
 	zone, err = decodePayload[gen.Zone](row.Payload)
 	if err == nil {
@@ -420,11 +437,18 @@ func (s *Service) UpdateZone(ctx context.Context, id openapi_types.UUID, body js
 	return zone, err
 }
 
-// DeleteZone removes a zone by identifier.
+// DeleteZone removes a zone visible to the caller's workspace, if bound.
 func (s *Service) DeleteZone(ctx context.Context, id openapi_types.UUID) error {
-	rows, err := s.queries.DeleteZone(ctx, uuidParam(id))
+	var rows int64
+	var err error
+	workspace := geometryWorkspaceID(ctx)
+	if workspace.Valid {
+		rows, err = s.queries.DeleteWorkspaceZone(ctx, sqlcgen.DeleteWorkspaceZoneParams{WorkspaceID: workspace, ID: uuidParam(id)})
+	} else {
+		rows, err = s.queries.DeleteZone(ctx, uuidParam(id))
+	}
 	if err != nil {
-		return translateDBError(err)
+		return geometryWriteError(workspace, err)
 	}
 	if rows == 0 {
 		return notFound("zone not found")
@@ -505,7 +529,7 @@ func (s *Service) GetZoneCreateFence(ctx context.Context, id openapi_types.UUID)
 	return gen.Fence{}, badRequest("zone could not be approximated as a fence")
 }
 
-// PutZoneTransform transforms a point between local and WGS84 for a zone.
+// PutZoneTransform transforms a point using a zone visible to the caller's workspace, if bound.
 func (s *Service) PutZoneTransform(ctx context.Context, id openapi_types.UUID, body json.RawMessage) (map[string]any, error) {
 	var request struct {
 		Position gen.Point `json:"position"`
@@ -517,35 +541,47 @@ func (s *Service) PutZoneTransform(ctx context.Context, id openapi_types.UUID, b
 	if request.Position.Type != "Point" {
 		return nil, badRequest("transform payload requires a GeoJSON Point")
 	}
-	source := id.String()
-	location := gen.Location{
-		ProviderId:   "zone-transform",
-		ProviderType: "zone-transform",
-		Source:       source,
-		Position:     request.Position,
-	}
 	inputCRS := strings.TrimSpace(request.Crs)
 	if inputCRS == "" {
 		inputCRS = "local"
 	}
-	location.Crs = &inputCRS
-	var transformed gen.Location
-	var err error
-	switch inputCRS {
-	case "local":
-		transformed, err = s.locationToWGS84(ctx, location)
-	case "EPSG:4326":
-		transformed, err = s.locationToLocal(ctx, location)
-	default:
+	if inputCRS != "local" && inputCRS != "EPSG:4326" {
 		return nil, badRequest("transform crs must be local or EPSG:4326")
+	}
+	var zone gen.Zone
+	var err error
+	if geometryWorkspaceID(ctx).Valid {
+		zone, err = s.GetZone(ctx, id)
+	} else {
+		zone, err = s.zoneForLocationSource(ctx, gen.Location{Source: id.String()})
+	}
+	if err != nil {
+		return nil, err
+	}
+	cache := s.transformCache
+	if cache == nil {
+		cache = transform.NewCache()
+	}
+	transformer, err := cache.Get(zone)
+	if err != nil {
+		return nil, err
+	}
+	var position gen.Point
+	var outputCRS string
+	if inputCRS == "local" {
+		position, err = transformer.LocalToWGS84(request.Position)
+		outputCRS = "EPSG:4326"
+	} else {
+		position, err = transformer.WGS84ToLocal(request.Position)
+		outputCRS = "local"
 	}
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
-		"position": transformed.Position,
-		"crs":      strings.TrimSpace(locationCRS(transformed)),
-		"source":   source,
+		"position": position,
+		"crs":      outputCRS,
+		"source":   id.String(),
 	}, nil
 }
 
@@ -1063,12 +1099,17 @@ func (s *Service) ListTrackableProviders(ctx context.Context, id openapi_types.U
 	return providers, nil
 }
 
-// ListFences returns all fences known to the hub.
+// ListFences returns fences visible to the caller's workspace, if bound.
 func (s *Service) ListFences(ctx context.Context) ([]gen.Fence, error) {
-	if cache := s.metadataCache(); cache != nil {
+	var items []sqlcgen.Fence
+	var err error
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		items, err = s.queries.ListWorkspaceFences(ctx, workspace)
+	} else if cache := s.metadataCache(); cache != nil {
 		return cache.ListFences(), nil
+	} else {
+		items, err = s.queries.ListFences(ctx)
 	}
-	items, err := s.queries.ListFences(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1083,20 +1124,26 @@ func (s *Service) ListFences(ctx context.Context) ([]gen.Fence, error) {
 	return out, nil
 }
 
-// CreateFence validates and stores a new fence document.
+// CreateFence validates and stores a new fence for the caller's workspace, if bound.
 func (s *Service) CreateFence(ctx context.Context, body json.RawMessage) (gen.Fence, error) {
 	fence, payload, err := normalizeFence(body, uuid.Nil)
 	if err != nil {
 		return gen.Fence{}, err
 	}
+	workspace := geometryWorkspaceID(ctx)
+	payload, err = s.canonicalWorkspaceFenceZone(ctx, workspace, fence, payload)
+	if err != nil {
+		return gen.Fence{}, err
+	}
 	row, err := s.queries.CreateFence(ctx, sqlcgen.CreateFenceParams{
-		ID:        uuidParam(fence.Id),
-		Name:      textParam(fence.Name),
-		ForeignID: textParam(fence.ForeignId),
-		Payload:   payload,
+		ID:          uuidParam(fence.Id),
+		Name:        textParam(fence.Name),
+		ForeignID:   textParam(fence.ForeignId),
+		Payload:     payload,
+		WorkspaceID: workspace,
 	})
 	if err != nil {
-		return gen.Fence{}, translateDBError(err)
+		return gen.Fence{}, geometryWriteError(workspace, err)
 	}
 	item, err := decodePayload[gen.Fence](row.Payload)
 	if err == nil {
@@ -1113,35 +1160,56 @@ func (s *Service) CreateFence(ctx context.Context, body json.RawMessage) (gen.Fe
 	return item, err
 }
 
-// GetFence returns a fence by identifier.
+// GetFence returns a fence visible to the caller's workspace, if bound.
 func (s *Service) GetFence(ctx context.Context, id openapi_types.UUID) (gen.Fence, error) {
-	if cache := s.metadataCache(); cache != nil {
+	var row sqlcgen.Fence
+	var err error
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		row, err = s.queries.GetWorkspaceFence(ctx, sqlcgen.GetWorkspaceFenceParams{WorkspaceID: workspace, ID: uuidParam(id)})
+	} else if cache := s.metadataCache(); cache != nil {
 		if item, ok := cache.FenceByID(id.String()); ok {
 			return item, nil
 		}
 		return gen.Fence{}, notFound("fence not found")
+	} else {
+		row, err = s.queries.GetFence(ctx, uuidParam(id))
 	}
-	row, err := s.queries.GetFence(ctx, uuidParam(id))
 	if err != nil {
 		return gen.Fence{}, translateDBError(err)
 	}
 	return decodePayload[gen.Fence](row.Payload)
 }
 
-// UpdateFence validates and replaces an existing fence document.
+// UpdateFence replaces a fence document visible to the caller's workspace, if bound.
 func (s *Service) UpdateFence(ctx context.Context, id openapi_types.UUID, body json.RawMessage) (gen.Fence, error) {
 	fence, payload, err := normalizeFence(body, uuid.UUID(id))
 	if err != nil {
 		return gen.Fence{}, err
 	}
-	row, err := s.queries.UpdateFence(ctx, sqlcgen.UpdateFenceParams{
-		ID:        uuidParam(id),
-		Name:      textParam(fence.Name),
-		ForeignID: textParam(fence.ForeignId),
-		Payload:   payload,
-	})
+	var row sqlcgen.Fence
+	workspace := geometryWorkspaceID(ctx)
+	operator := geometryScope(ctx).IsOperator()
+	if operator {
+		workspace, err = s.queries.GetFenceWorkspace(ctx, uuidParam(id))
+		if err != nil {
+			return gen.Fence{}, translateDBError(err)
+		}
+	}
+	if workspace.Valid || operator {
+		payload, err = s.canonicalWorkspaceFenceZone(ctx, workspace, fence, payload)
+		if err != nil {
+			return gen.Fence{}, err
+		}
+		row, err = s.queries.UpdateFenceWithOwner(ctx, sqlcgen.UpdateFenceWithOwnerParams{
+			WorkspaceID: workspace, ID: uuidParam(id), Name: textParam(fence.Name), ForeignID: textParam(fence.ForeignId), Payload: payload,
+		})
+	} else {
+		row, err = s.queries.UpdateFence(ctx, sqlcgen.UpdateFenceParams{
+			ID: uuidParam(id), Name: textParam(fence.Name), ForeignID: textParam(fence.ForeignId), Payload: payload,
+		})
+	}
 	if err != nil {
-		return gen.Fence{}, translateDBError(err)
+		return gen.Fence{}, geometryWriteError(workspace, err)
 	}
 	item, err := decodePayload[gen.Fence](row.Payload)
 	if err == nil {
@@ -1158,9 +1226,15 @@ func (s *Service) UpdateFence(ctx context.Context, id openapi_types.UUID, body j
 	return item, err
 }
 
-// DeleteFence removes a fence by identifier.
+// DeleteFence removes a fence visible to the caller's workspace, if bound.
 func (s *Service) DeleteFence(ctx context.Context, id openapi_types.UUID) error {
-	rows, err := s.queries.DeleteFence(ctx, uuidParam(id))
+	var rows int64
+	var err error
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		rows, err = s.queries.DeleteWorkspaceFence(ctx, sqlcgen.DeleteWorkspaceFenceParams{WorkspaceID: workspace, ID: uuidParam(id)})
+	} else {
+		rows, err = s.queries.DeleteFence(ctx, uuidParam(id))
+	}
 	if err != nil {
 		return translateDBError(err)
 	}
