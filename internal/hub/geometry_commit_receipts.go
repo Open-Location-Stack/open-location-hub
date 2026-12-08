@@ -9,11 +9,17 @@ import (
 	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const maxGeometryCommitReceipts = 64
 
 type geometryWriteReceiptKey struct{}
+
+type geometryWriteRequest struct {
+	receipt           *GeometryWriteReceipt
+	expectedForeignID string
+}
 
 // GeometryWriteReceipt records the exact configuration commit returned for a write.
 type GeometryWriteReceipt struct {
@@ -22,10 +28,16 @@ type GeometryWriteReceipt struct {
 	Deleted       bool
 }
 
-// WithGeometryWriteReceipt requests an exact commit receipt for one synchronous geometry write.
-func WithGeometryWriteReceipt(ctx context.Context) (context.Context, *GeometryWriteReceipt) {
+// WithGeometryWriteReceipt requests a commit receipt and optionally pins the existing source.
+func WithGeometryWriteReceipt(ctx context.Context, expectedForeignID string) (context.Context, *GeometryWriteReceipt) {
 	receipt := new(GeometryWriteReceipt)
-	return context.WithValue(ctx, geometryWriteReceiptKey{}, receipt), receipt
+	request := geometryWriteRequest{receipt: receipt, expectedForeignID: expectedForeignID}
+	return context.WithValue(ctx, geometryWriteReceiptKey{}, request), receipt
+}
+
+func expectedGeometryForeignID(ctx context.Context) pgtype.Text {
+	request, _ := ctx.Value(geometryWriteReceiptKey{}).(geometryWriteRequest)
+	return pgtype.Text{String: request.expectedForeignID, Valid: request.expectedForeignID != ""}
 }
 
 type geometryTransactionRunner interface {
@@ -33,7 +45,7 @@ type geometryTransactionRunner interface {
 }
 
 func (s *Service) writeGeometryWithReceipt(ctx context.Context, kind string, id uuid.UUID, deleted bool, write func(sqlcgen.Querier) ([]byte, error)) error {
-	receipt, requested := ctx.Value(geometryWriteReceiptKey{}).(*GeometryWriteReceipt)
+	request, requested := ctx.Value(geometryWriteReceiptKey{}).(geometryWriteRequest)
 	if !requested {
 		_, err := write(s.queries)
 		return err
@@ -48,7 +60,17 @@ func (s *Service) writeGeometryWithReceipt(ctx context.Context, kind string, id 
 	}
 	var committed GeometryWriteReceipt
 	err := runner.InTransaction(ctx, func(queries sqlcgen.Querier) error {
+		if request.expectedForeignID != "" && !deleted {
+			if err := queries.EnableGeometryReceiptBootstrap(ctx); err != nil {
+				return err
+			}
+		}
 		payload, err := write(queries)
+		if errors.Is(err, pgx.ErrNoRows) && request.expectedForeignID != "" {
+			// The attempted DML took the configuration head lock. Verify the
+			// scoped row in a fresh statement before classifying a failed check.
+			return geometrySourceMismatch(ctx, queries, kind, id)
+		}
 		if err != nil {
 			return err
 		}
@@ -67,8 +89,22 @@ func (s *Service) writeGeometryWithReceipt(ctx context.Context, kind string, id 
 	if err != nil {
 		return err
 	}
-	*receipt = committed
+	*request.receipt = committed
 	return nil
+}
+
+func geometrySourceMismatch(ctx context.Context, queries sqlcgen.Querier, kind string, id uuid.UUID) error {
+	workspace := geometryWorkspaceID(ctx)
+	var err error
+	if kind == metadataTypeZone {
+		_, err = queries.GetWorkspaceZone(ctx, sqlcgen.GetWorkspaceZoneParams{WorkspaceID: workspace, ID: uuidParam(id)})
+	} else {
+		_, err = queries.GetWorkspaceFence(ctx, sqlcgen.GetWorkspaceFenceParams{WorkspaceID: workspace, ID: uuidParam(id)})
+	}
+	if err != nil {
+		return err
+	}
+	return &HTTPError{Status: http.StatusPreconditionFailed, Type: "precondition_failed", Message: "geometry source no longer matches the expected foreign ID"}
 }
 
 // GetGeometryConfigurationRevisions reads one snapshot of exact workspace geometry commit receipts.
@@ -116,6 +152,9 @@ func (s *Service) GetGeometryConfigurationRevisions(ctx context.Context, params 
 			entry.Revision = &row.GeometryRevision.Int64
 			if row.GeometryDeleted.Bool {
 				entry.State = gen.Deleted
+				if row.GeometryTombstoneForeignID.Valid {
+					entry.SourceForeignId = &row.GeometryTombstoneForeignID.String
+				}
 			} else {
 				entry.State = gen.Current
 				entry.PayloadSha256 = &row.GeometryPayloadSha256.String

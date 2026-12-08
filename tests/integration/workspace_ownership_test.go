@@ -125,7 +125,8 @@ func TestWorkspaceOwnershipConstraintsAndOutbox(t *testing.T) {
 		  ('56aeca96-89ec-4cd7-87d1-f2e826163904','local','legacy-provider')`, "23503", "zones_workspace_id_fkey")
 	exec(`
 		UPDATE zones SET workspace_id='workspace-a' WHERE id='56aeca96-89ec-4cd7-87d1-f2e826163903';
-		INSERT INTO zones (id,type,workspace_id) VALUES ('56aeca96-89ec-4cd7-87d1-f2e826163904','local','workspace-b');
+		INSERT INTO zones (id,type,workspace_id,foreign_id) VALUES
+		  ('56aeca96-89ec-4cd7-87d1-f2e826163904','local','workspace-b','formation:workspace-b:legacy');
 		INSERT INTO trackables (id,type,payload,workspace_id) VALUES (
 		  '56aeca96-89ec-4cd7-87d1-f2e826163904','asset','{"location_providers":["workspace-a"]}','workspace-a');
 	`)
@@ -203,4 +204,44 @@ func TestWorkspaceOwnershipConstraintsAndOutbox(t *testing.T) {
 	exec(`DELETE FROM fences WHERE id='56aeca96-89ec-4cd7-87d1-f2e826163905'`)
 	assert("SELECT count(*)=2 AND count(DISTINCT geometry_revision)=2 AND count(geometry_payload_sha256)=1 FROM " + workspaceReceipts)
 	assert("SELECT geometry_deleted AND geometry_payload_sha256 IS NULL FROM " + workspaceReceipts + " AND resource_kind='fence'")
+
+	exec("RESET ROLE")
+	if _, err := gooseProvider.UpTo(ctx, 9); err != nil {
+		t.Fatalf("migrate to source-aware geometry receipts: %v", err)
+	}
+	assert(`SELECT NOT EXISTS (
+		SELECT FROM public.hub_geometry_tombstone_sources WHERE workspace_id='workspace-a'
+	)`)
+	exec(`
+		GRANT SELECT ON public.hub_geometry_tombstone_sources TO ownership_fixture_runtime;
+		SET ROLE ownership_fixture_runtime;
+	`)
+	const unchanged = `UPDATE zones SET updated_at=now() WHERE id='56aeca96-89ec-4cd7-87d1-f2e826163904'
+		AND workspace_id='workspace-b' AND foreign_id='formation:workspace-b:legacy'`
+	const older = "FROM public.hub_geometry_commit_receipts WHERE workspace_id='workspace-b' AND resource_kind='zone'"
+	exec(unchanged)
+	assert("SELECT geometry_revision IS NULL " + older)
+	bootstrap := "BEGIN; SELECT set_config('open_location_hub.geometry_receipt_bootstrap', 'true', true); " + unchanged + "; COMMIT"
+	exec(bootstrap)
+	assert("SELECT geometry_revision > 0 AND NOT geometry_deleted " + older)
+	exec(bootstrap)
+	exec("RESET ROLE")
+	assert(`
+		SELECT count(*)=1 FROM public.hub_config_changes
+		WHERE resource_kind='zone' AND operation='UPDATE'
+		  AND current->>'id'='56aeca96-89ec-4cd7-87d1-f2e826163904'
+		  AND current-'updated_at'=previous-'updated_at'
+	`)
+	exec(`
+		SET ROLE ownership_fixture_runtime;
+		DELETE FROM zones WHERE id='56aeca96-89ec-4cd7-87d1-f2e826163904'
+		  AND workspace_id='workspace-b' AND foreign_id='formation:workspace-b:legacy';
+		RESET ROLE;
+		DELETE FROM public.hub_config_outbox WHERE revision IN (
+		  SELECT geometry_revision FROM public.hub_geometry_commit_receipts WHERE workspace_id='workspace-b');
+	`)
+	assert(`
+		SELECT geometry_tombstone_foreign_id='formation:workspace-b:legacy'
+		FROM public.hub_geometry_tombstone_sources WHERE workspace_id='workspace-b' AND resource_kind='zone'
+	`)
 }

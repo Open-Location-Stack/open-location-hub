@@ -26,11 +26,11 @@ func TestGeometryWriteReceiptUsesTransactionResult(t *testing.T) {
 		wantRevision       int64
 	}{
 		{name: "committed", wantRevision: 17},
-		{name: "unrecorded no-op", readErr: pgx.ErrNoRows, wantStatus: http.StatusConflict},
+		{name: "receipt unavailable after write", readErr: pgx.ErrNoRows, wantStatus: http.StatusConflict},
 		{name: "failed commit", commitErr: commitFailure},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, receipt := WithGeometryWriteReceipt(scoped)
+			ctx, receipt := WithGeometryWriteReceipt(scoped, "formation:workspace-a:source")
 			tx := &geometryWriteTestTx{read: func(arg sqlcgen.GetWorkspaceGeometryWriteReceiptParams) (sqlcgen.GetWorkspaceGeometryWriteReceiptRow, error) {
 				if arg.WorkspaceID != "workspace-a" || arg.ResourceKind != "zone" || arg.ResourceID != id.String() ||
 					arg.Deleted || string(arg.Payload) != string(payload) {
@@ -52,8 +52,8 @@ func TestGeometryWriteReceiptUsesTransactionResult(t *testing.T) {
 				return tt.commitErr
 			}}}
 			err := s.writeGeometryWithReceipt(ctx, "zone", id, false, func(queries sqlcgen.Querier) ([]byte, error) {
-				if queries != tx {
-					t.Fatal("write did not run in the receipt transaction")
+				if queries != tx || !tx.bootstrap {
+					t.Fatal("write did not run with a transaction-local bootstrap")
 				}
 				return payload, nil
 			})
@@ -71,7 +71,13 @@ func TestGeometryWriteReceiptUsesTransactionResult(t *testing.T) {
 
 type geometryWriteTestTx struct {
 	sqlcgen.Querier
-	read func(sqlcgen.GetWorkspaceGeometryWriteReceiptParams) (sqlcgen.GetWorkspaceGeometryWriteReceiptRow, error)
+	bootstrap bool
+	read      func(sqlcgen.GetWorkspaceGeometryWriteReceiptParams) (sqlcgen.GetWorkspaceGeometryWriteReceiptRow, error)
+}
+
+func (tx *geometryWriteTestTx) EnableGeometryReceiptBootstrap(context.Context) error {
+	tx.bootstrap = true
+	return nil
 }
 
 func (tx *geometryWriteTestTx) GetWorkspaceGeometryWriteReceipt(_ context.Context, args sqlcgen.GetWorkspaceGeometryWriteReceiptParams) (sqlcgen.GetWorkspaceGeometryWriteReceiptRow, error) {

@@ -1,10 +1,15 @@
 -- name: GetWorkspaceGeometryCommitReceipts :many
-SELECT resource_kind, resource_id, geometry_revision, geometry_deleted, geometry_payload_sha256
-FROM hub_geometry_commit_receipts
-WHERE workspace_id = sqlc.arg(workspace_id)
-  AND ((resource_kind = 'zone' AND resource_id = ANY(sqlc.arg(zone_ids)::text[]))
-    OR (resource_kind = 'fence' AND resource_id = ANY(sqlc.arg(fence_ids)::text[])))
-ORDER BY resource_kind, resource_id;
+SELECT receipt.resource_kind, receipt.resource_id, receipt.geometry_revision,
+  receipt.geometry_deleted, receipt.geometry_payload_sha256, tombstone.geometry_tombstone_foreign_id
+FROM hub_geometry_commit_receipts AS receipt
+LEFT JOIN hub_geometry_tombstone_sources AS tombstone USING (workspace_id, resource_kind, resource_id)
+WHERE receipt.workspace_id = sqlc.arg(workspace_id)
+  AND ((receipt.resource_kind = 'zone' AND receipt.resource_id = ANY(sqlc.arg(zone_ids)::text[]))
+    OR (receipt.resource_kind = 'fence' AND receipt.resource_id = ANY(sqlc.arg(fence_ids)::text[])))
+ORDER BY receipt.resource_kind, receipt.resource_id;
+
+-- name: EnableGeometryReceiptBootstrap :exec
+SELECT set_config('open_location_hub.geometry_receipt_bootstrap', 'true', true);
 
 -- name: GetWorkspaceGeometryWriteReceipt :one
 SELECT geometry_revision, geometry_payload_sha256

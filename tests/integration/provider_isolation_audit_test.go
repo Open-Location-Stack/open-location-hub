@@ -467,9 +467,15 @@ func TestDexProviderIsolation(t *testing.T) {
 			{"fence", "/v2/fences", auditFenceB, map[string]any{"region": pointPayload(13, 52), "radius": 4}},
 		} {
 			t.Run(fixture.kind, func(t *testing.T) {
+				source := "formation:workspace-a:receipt-" + fixture.kind
+				fixture.payload["foreign_id"] = source
 				write := func(method, path, token string, payload any, wantStatus int) (http.Header, []byte) {
 					t.Helper()
-					status, headers, body := a.callWithGeometryReceipt(t, method, path, token, payload)
+					expected := source
+					if method == http.MethodPost {
+						expected = ""
+					}
+					status, headers, body := a.callWithGeometryReceipt(t, method, path, token, expected, payload)
 					if status != wantStatus {
 						t.Fatalf("%s %s: got %d, want %d: %s", method, path, status, wantStatus, body)
 					}
@@ -511,12 +517,27 @@ func TestDexProviderIsolation(t *testing.T) {
 				}
 				foreign, _ := write(http.MethodPut, fixture.collection+"/"+fixture.foreignID, suite.readerToken, fixture.payload, http.StatusNotFound)
 				denied, _ := write(http.MethodPut, fixture.collection+"/"+fixture.foreignID, suite.ownerToken, fixture.payload, http.StatusForbidden)
+				replacement := "formation:workspace-a:reassigned-" + fixture.kind
+				fixture.payload["foreign_id"] = replacement
+				write(http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusBadRequest)
+				a.status(t, http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusNoContent)
+				fixture.payload["foreign_id"] = source
+				staleUpdate, _ := write(http.MethodPut, path, suite.readerToken, fixture.payload, http.StatusPreconditionFailed)
+				staleDelete, _ := write(http.MethodDelete, path, suite.readerToken, nil, http.StatusPreconditionFailed)
+				source = replacement
 				deleted, _ := write(http.MethodDelete, path, suite.readerToken, nil, http.StatusNoContent)
 				missing, _ := write(http.MethodDelete, path, suite.readerToken, nil, http.StatusNotFound)
 				if deleted.Get("X-Hub-Geometry-Deleted") != "true" || readRevision(deleted) <= revision ||
 					deleted.Get("X-Hub-Geometry-Payload-Sha256") != "" || foreign.Get("X-Hub-Geometry-Revision") != "" ||
-					denied.Get("X-Hub-Geometry-Revision") != "" || missing.Get("X-Hub-Geometry-Revision") != "" {
+					denied.Get("X-Hub-Geometry-Revision") != "" || missing.Get("X-Hub-Geometry-Revision") != "" ||
+					staleUpdate.Get("X-Hub-Geometry-Revision") != "" || staleDelete.Get("X-Hub-Geometry-Revision") != "" {
 					t.Fatal("write receipt returned unexpected deletion or authorization evidence")
+				}
+				status, tombstone := a.call(t, http.MethodGet, lookup, suite.readerToken, nil)
+				var deletions []gen.GeometryConfigurationRevision
+				if err := json.Unmarshal(tombstone, &deletions); err != nil || status != http.StatusOK || len(deletions) != 1 ||
+					deletions[0].State != gen.Deleted || deletions[0].SourceForeignId == nil || *deletions[0].SourceForeignId != replacement {
+					t.Fatalf("deleted write did not retain the exact source identity: %s (%v)", tombstone, err)
 				}
 			})
 		}
@@ -616,7 +637,7 @@ func (a *providerIsolationAudit) status(t *testing.T, method, path, token string
 	}
 }
 
-func (a *providerIsolationAudit) callWithGeometryReceipt(t *testing.T, method, path, token string, body any) (int, http.Header, []byte) {
+func (a *providerIsolationAudit) callWithGeometryReceipt(t *testing.T, method, path, token, expected string, body any) (int, http.Header, []byte) {
 	t.Helper()
 	var raw []byte
 	if body != nil {
@@ -633,6 +654,9 @@ func (a *providerIsolationAudit) callWithGeometryReceipt(t *testing.T, method, p
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Hub-Geometry-Receipt", "true")
+	if expected != "" {
+		req.Header.Set("X-Hub-Geometry-Expected-Foreign-Id", expected)
+	}
 	response, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

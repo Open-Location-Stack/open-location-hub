@@ -11,13 +11,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const enableGeometryReceiptBootstrap = `-- name: EnableGeometryReceiptBootstrap :exec
+SELECT set_config('open_location_hub.geometry_receipt_bootstrap', 'true', true)
+`
+
+func (q *Queries) EnableGeometryReceiptBootstrap(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, enableGeometryReceiptBootstrap)
+	return err
+}
+
 const getWorkspaceGeometryCommitReceipts = `-- name: GetWorkspaceGeometryCommitReceipts :many
-SELECT resource_kind, resource_id, geometry_revision, geometry_deleted, geometry_payload_sha256
-FROM hub_geometry_commit_receipts
-WHERE workspace_id = $1
-  AND ((resource_kind = 'zone' AND resource_id = ANY($2::text[]))
-    OR (resource_kind = 'fence' AND resource_id = ANY($3::text[])))
-ORDER BY resource_kind, resource_id
+SELECT receipt.resource_kind, receipt.resource_id, receipt.geometry_revision,
+  receipt.geometry_deleted, receipt.geometry_payload_sha256, tombstone.geometry_tombstone_foreign_id
+FROM hub_geometry_commit_receipts AS receipt
+LEFT JOIN hub_geometry_tombstone_sources AS tombstone USING (workspace_id, resource_kind, resource_id)
+WHERE receipt.workspace_id = $1
+  AND ((receipt.resource_kind = 'zone' AND receipt.resource_id = ANY($2::text[]))
+    OR (receipt.resource_kind = 'fence' AND receipt.resource_id = ANY($3::text[])))
+ORDER BY receipt.resource_kind, receipt.resource_id
 `
 
 type GetWorkspaceGeometryCommitReceiptsParams struct {
@@ -27,11 +38,12 @@ type GetWorkspaceGeometryCommitReceiptsParams struct {
 }
 
 type GetWorkspaceGeometryCommitReceiptsRow struct {
-	ResourceKind          string
-	ResourceID            string
-	GeometryRevision      pgtype.Int8
-	GeometryDeleted       pgtype.Bool
-	GeometryPayloadSha256 pgtype.Text
+	ResourceKind               string
+	ResourceID                 string
+	GeometryRevision           pgtype.Int8
+	GeometryDeleted            pgtype.Bool
+	GeometryPayloadSha256      pgtype.Text
+	GeometryTombstoneForeignID pgtype.Text
 }
 
 func (q *Queries) GetWorkspaceGeometryCommitReceipts(ctx context.Context, arg GetWorkspaceGeometryCommitReceiptsParams) ([]GetWorkspaceGeometryCommitReceiptsRow, error) {
@@ -49,6 +61,7 @@ func (q *Queries) GetWorkspaceGeometryCommitReceipts(ctx context.Context, arg Ge
 			&i.GeometryRevision,
 			&i.GeometryDeleted,
 			&i.GeometryPayloadSha256,
+			&i.GeometryTombstoneForeignID,
 		); err != nil {
 			return nil, err
 		}

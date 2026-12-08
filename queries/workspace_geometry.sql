@@ -14,11 +14,13 @@ SET type = sqlc.arg(type),
     payload = sqlc.arg(payload),
     updated_at = NOW()
 WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id)
+  AND (sqlc.narg(expected_foreign_id)::text IS NULL OR foreign_id = sqlc.narg(expected_foreign_id))
 RETURNING *;
 
 -- name: DeleteWorkspaceZone :one
 DELETE FROM zones
 WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id)
+  AND (sqlc.narg(expected_foreign_id)::text IS NULL OR foreign_id = sqlc.narg(expected_foreign_id))
 RETURNING workspace_id;
 
 -- name: ResolveWorkspaceZoneID :one
@@ -54,9 +56,11 @@ SET name = sqlc.narg(name),
     payload = sqlc.arg(payload),
     updated_at = NOW()
 WHERE workspace_id IS NOT DISTINCT FROM sqlc.narg(workspace_id) AND id = sqlc.arg(id)
+  AND (sqlc.narg(expected_foreign_id)::text IS NULL OR foreign_id = sqlc.narg(expected_foreign_id))
 RETURNING *;
 
 -- name: DeleteWorkspaceFence :one
 DELETE FROM fences
 WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id)
+  AND (sqlc.narg(expected_foreign_id)::text IS NULL OR foreign_id = sqlc.narg(expected_foreign_id))
 RETURNING workspace_id;

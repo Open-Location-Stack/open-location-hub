@@ -203,6 +203,7 @@ paths:
       description: Replaces the stored zone document for the supplied UUID.
       parameters:
       - $ref: '#/components/parameters/HeaderGeometryReceipt'
+      - $ref: '#/components/parameters/HeaderExpectedGeometryForeignId'
       requestBody:
         required: true
         content:
@@ -227,6 +228,8 @@ paths:
               $ref: '#/components/headers/GeometryPayloadSha256'
         '409':
           $ref: '#/components/responses/GeometryWriteConflict'
+        '412':
+          $ref: '#/components/responses/GeometrySourceChanged'
     delete:
       tags: [zones]
       operationId: deleteZone
@@ -234,6 +237,7 @@ paths:
       description: Removes a zone and any cached local georeferencing transform derived from it.
       parameters:
       - $ref: '#/components/parameters/HeaderGeometryReceipt'
+      - $ref: '#/components/parameters/HeaderExpectedGeometryForeignId'
       responses:
         '204':
           description: Deleted
@@ -246,6 +250,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '409':
           $ref: '#/components/responses/GeometryWriteConflict'
+        '412':
+          $ref: '#/components/responses/GeometrySourceChanged'
         '404':
           $ref: '#/components/responses/NotFound'
         '401':
@@ -1157,9 +1163,12 @@ paths:
               $ref: '#/components/headers/GeometryPayloadSha256'
         '409':
           $ref: '#/components/responses/GeometryWriteConflict'
+        '412':
+          $ref: '#/components/responses/GeometrySourceChanged'
       parameters:
       - $ref: '#/components/parameters/QuerySubdivide'
       - $ref: '#/components/parameters/HeaderGeometryReceipt'
+      - $ref: '#/components/parameters/HeaderExpectedGeometryForeignId'
     delete:
       tags: [fences]
       operationId: deleteFence
@@ -1167,6 +1176,7 @@ paths:
       description: Removes a fence from the hub.
       parameters:
       - $ref: '#/components/parameters/HeaderGeometryReceipt'
+      - $ref: '#/components/parameters/HeaderExpectedGeometryForeignId'
       responses:
         '204':
           description: Deleted
@@ -1179,6 +1189,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '409':
           $ref: '#/components/responses/GeometryWriteConflict'
+        '412':
+          $ref: '#/components/responses/GeometrySourceChanged'
         '404':
           $ref: '#/components/responses/NotFound'
         '401':
@@ -1383,10 +1395,22 @@ components:
       in: header
       description: >
         Request a commit receipt. Send exactly true once. The trusted workspace binding and
-        exact geometry readback grant are required in addition to the write permission.
+        exact geometry readback grant are required in addition to the write permission. An exact
+        PUT or DELETE also requires X-Hub-Geometry-Expected-Foreign-Id.
       schema:
         type: string
         enum: ['true']
+    HeaderExpectedGeometryForeignId:
+      name: X-Hub-Geometry-Expected-Foreign-Id
+      in: header
+      description: >
+        Exact nonblank source identifier, up to 512 UTF-8 bytes, for a receipt-enabled PUT or DELETE.
+        The Hub compares it with the stored foreign_id in the mutation. PUT must send the same
+        foreign_id in its body. A different stored value fails the precondition.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
     ZoneId:
       in: path
       name: zoneId
@@ -1485,7 +1509,12 @@ components:
     GeometryWriteConflict:
       description: >
         The requested write conflicts with stored metadata or the exact commit receipt is unavailable.
-        For example, a pre-receipt resource may have no evidence for an otherwise identical update.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    GeometrySourceChanged:
+      description: The caller's live resource no longer has the expected source identifier.
       content:
         application/json:
           schema:
@@ -1540,6 +1569,9 @@ components:
           format: int64
           minimum: 1
           description: The configuration transaction revision for the selected resource, when recorded.
+        source_foreign_id:
+          type: string
+          description: The last stored foreign_id for a deletion whose source identity was recorded.
         payload_sha256:
           type: string
           pattern: '^[a-f0-9]{64}$'

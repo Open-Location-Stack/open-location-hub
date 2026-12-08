@@ -126,13 +126,23 @@ grant and the ordinary write permission. The write and its receipt lookup share
 one PostgreSQL transaction. The Hub sends the receipt headers after commit and
 preserves the operation's usual JSON and status.
 
+With a receipt-enabled PUT or DELETE, send the existing source identifier in
+`X-Hub-Geometry-Expected-Foreign-Id`. PUT must carry that same `foreign_id`
+in its body. The Hub compares it with the stored source as part of the write.
+A different source on an owned live resource returns HTTP 412. Missing or
+foreign targets return HTTP 404.
+
 The success response contains `X-Hub-Geometry-Revision`. POST and PUT also
 return `X-Hub-Geometry-Payload-Sha256` for the normalized persisted payload.
-DELETE returns `X-Hub-Geometry-Deleted: true`. An identical PUT can return
-the previous receipt if it still represents the exact recorded payload.
-An identical PUT without commit evidence returns HTTP 409 and rolls back.
-Missing or foreign targets return HTTP 404. A later write can supersede an
-earlier receipt. Use the batch readback to compare current revisions and digests.
+DELETE returns `X-Hub-Geometry-Deleted: true`. Its batch readback includes
+`source_foreign_id` for deletions recorded with a source. Historical
+tombstones without that field provide no source identity.
+
+An identical protected PUT can return the exact existing receipt. If the
+resource predates receipt tracking, the protected PUT creates a fresh
+configuration outbox commit for the unchanged payload. A later write can
+supersede an earlier receipt. Use the batch readback to compare current
+revisions and digests.
 
 ## Live WebSocket subscriptions
 

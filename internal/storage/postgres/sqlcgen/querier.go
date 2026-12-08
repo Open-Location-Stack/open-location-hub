@@ -24,6 +24,7 @@ type Querier interface {
 	DeleteWorkspaceTrackable(ctx context.Context, arg DeleteWorkspaceTrackableParams) (pgtype.Text, error)
 	DeleteWorkspaceZone(ctx context.Context, arg DeleteWorkspaceZoneParams) (pgtype.Text, error)
 	DeleteZone(ctx context.Context, id pgtype.UUID) (pgtype.Text, error)
+	EnableGeometryReceiptBootstrap(ctx context.Context) error
 	GetFence(ctx context.Context, id pgtype.UUID) (Fence, error)
 	GetFenceWorkspace(ctx context.Context, id pgtype.UUID) (pgtype.Text, error)
 	GetHubMetadata(ctx context.Context) (HubMetadatum, error)

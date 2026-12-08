@@ -698,6 +698,9 @@ type GeometryConfigurationRevision struct {
 	// Revision The configuration transaction revision for the selected resource, when recorded.
 	Revision *int64 `json:"revision,omitempty"`
 
+	// SourceForeignId The last stored foreign_id for a deletion whose source identity was recorded.
+	SourceForeignId *string `json:"source_foreign_id,omitempty"`
+
 	// State An unrecorded resource has a permanent workspace claim without commit evidence.
 	State GeometryConfigurationRevisionState `json:"state"`
 }
@@ -1219,6 +1222,9 @@ type ZoneWrite struct {
 // FenceId defines model for FenceId.
 type FenceId = openapi_types.UUID
 
+// HeaderExpectedGeometryForeignId defines model for HeaderExpectedGeometryForeignId.
+type HeaderExpectedGeometryForeignId = string
+
 // HeaderGeometryReceipt defines model for HeaderGeometryReceipt.
 type HeaderGeometryReceipt string
 
@@ -1258,6 +1264,9 @@ type BadRequest = ErrorResponse
 // Forbidden Standard error envelope returned by the REST API.
 type Forbidden = ErrorResponse
 
+// GeometrySourceChanged Standard error envelope returned by the REST API.
+type GeometrySourceChanged = ErrorResponse
+
 // GeometryWriteConflict Standard error envelope returned by the REST API.
 type GeometryWriteConflict = ErrorResponse
 
@@ -1275,7 +1284,7 @@ type CreateFenceParams struct {
 	// Subdivide Densify polygon edges to at most 10 meters before coordinate transformation. Requests requiring more than 100000 vertices are rejected. Point regions are unchanged.
 	Subdivide *QuerySubdivide `form:"subdivide,omitempty" json:"subdivide,omitempty"`
 
-	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission. An exact PUT or DELETE also requires X-Hub-Geometry-Expected-Foreign-Id.
 	XHubGeometryReceipt *CreateFenceParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
 }
 
@@ -1301,8 +1310,11 @@ type GetFencesSummary200JSONResponseBody_Item struct {
 
 // DeleteFenceParams defines parameters for DeleteFence.
 type DeleteFenceParams struct {
-	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission. An exact PUT or DELETE also requires X-Hub-Geometry-Expected-Foreign-Id.
 	XHubGeometryReceipt *DeleteFenceParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+
+	// XHubGeometryExpectedForeignId Exact nonblank source identifier, up to 512 UTF-8 bytes, for a receipt-enabled PUT or DELETE. The Hub compares it with the stored foreign_id in the mutation. PUT must send the same foreign_id in its body. A different stored value fails the precondition.
+	XHubGeometryExpectedForeignId *HeaderExpectedGeometryForeignId `json:"X-Hub-Geometry-Expected-Foreign-Id,omitempty"`
 }
 
 // DeleteFenceParamsXHubGeometryReceipt defines parameters for DeleteFence.
@@ -1330,8 +1342,11 @@ type UpdateFenceParams struct {
 	// Subdivide Densify polygon edges to at most 10 meters before coordinate transformation. Requests requiring more than 100000 vertices are rejected. Point regions are unchanged.
 	Subdivide *QuerySubdivide `form:"subdivide,omitempty" json:"subdivide,omitempty"`
 
-	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission. An exact PUT or DELETE also requires X-Hub-Geometry-Expected-Foreign-Id.
 	XHubGeometryReceipt *UpdateFenceParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+
+	// XHubGeometryExpectedForeignId Exact nonblank source identifier, up to 512 UTF-8 bytes, for a receipt-enabled PUT or DELETE. The Hub compares it with the stored foreign_id in the mutation. PUT must send the same foreign_id in its body. A different stored value fails the precondition.
+	XHubGeometryExpectedForeignId *HeaderExpectedGeometryForeignId `json:"X-Hub-Geometry-Expected-Foreign-Id,omitempty"`
 }
 
 // UpdateFenceParamsXHubGeometryReceipt defines parameters for UpdateFence.
@@ -1546,7 +1561,7 @@ type ListZonesParams struct {
 
 // CreateZoneParams defines parameters for CreateZone.
 type CreateZoneParams struct {
-	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission. An exact PUT or DELETE also requires X-Hub-Geometry-Expected-Foreign-Id.
 	XHubGeometryReceipt *CreateZoneParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
 }
 
@@ -1561,8 +1576,11 @@ type GetZonesSummaryParams struct {
 
 // DeleteZoneParams defines parameters for DeleteZone.
 type DeleteZoneParams struct {
-	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission. An exact PUT or DELETE also requires X-Hub-Geometry-Expected-Foreign-Id.
 	XHubGeometryReceipt *DeleteZoneParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+
+	// XHubGeometryExpectedForeignId Exact nonblank source identifier, up to 512 UTF-8 bytes, for a receipt-enabled PUT or DELETE. The Hub compares it with the stored foreign_id in the mutation. PUT must send the same foreign_id in its body. A different stored value fails the precondition.
+	XHubGeometryExpectedForeignId *HeaderExpectedGeometryForeignId `json:"X-Hub-Geometry-Expected-Foreign-Id,omitempty"`
 }
 
 // DeleteZoneParamsXHubGeometryReceipt defines parameters for DeleteZone.
@@ -1570,8 +1588,11 @@ type DeleteZoneParamsXHubGeometryReceipt string
 
 // UpdateZoneParams defines parameters for UpdateZone.
 type UpdateZoneParams struct {
-	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission.
+	// XHubGeometryReceipt Request a commit receipt. Send exactly true once. The trusted workspace binding and exact geometry readback grant are required in addition to the write permission. An exact PUT or DELETE also requires X-Hub-Geometry-Expected-Foreign-Id.
 	XHubGeometryReceipt *UpdateZoneParamsXHubGeometryReceipt `json:"X-Hub-Geometry-Receipt,omitempty"`
+
+	// XHubGeometryExpectedForeignId Exact nonblank source identifier, up to 512 UTF-8 bytes, for a receipt-enabled PUT or DELETE. The Hub compares it with the stored foreign_id in the mutation. PUT must send the same foreign_id in its body. A different stored value fails the precondition.
+	XHubGeometryExpectedForeignId *HeaderExpectedGeometryForeignId `json:"X-Hub-Geometry-Expected-Foreign-Id,omitempty"`
 }
 
 // UpdateZoneParamsXHubGeometryReceipt defines parameters for UpdateZone.
@@ -3853,6 +3874,25 @@ func (siw *ServerInterfaceWrapper) DeleteFence(w http.ResponseWriter, r *http.Re
 
 	}
 
+	// ------------- Optional header parameter "X-Hub-Geometry-Expected-Foreign-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Expected-Foreign-Id")]; found {
+		var XHubGeometryExpectedForeignId HeaderExpectedGeometryForeignId
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Expected-Foreign-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Expected-Foreign-Id", valueList[0], &XHubGeometryExpectedForeignId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Expected-Foreign-Id", Err: err})
+			return
+		}
+
+		params.XHubGeometryExpectedForeignId = &XHubGeometryExpectedForeignId
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteFence(w, r, fenceId, params)
 	}))
@@ -3981,6 +4021,25 @@ func (siw *ServerInterfaceWrapper) UpdateFence(w http.ResponseWriter, r *http.Re
 		}
 
 		params.XHubGeometryReceipt = &XHubGeometryReceipt
+
+	}
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Expected-Foreign-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Expected-Foreign-Id")]; found {
+		var XHubGeometryExpectedForeignId HeaderExpectedGeometryForeignId
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Expected-Foreign-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Expected-Foreign-Id", valueList[0], &XHubGeometryExpectedForeignId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Expected-Foreign-Id", Err: err})
+			return
+		}
+
+		params.XHubGeometryExpectedForeignId = &XHubGeometryExpectedForeignId
 
 	}
 
@@ -5528,6 +5587,25 @@ func (siw *ServerInterfaceWrapper) DeleteZone(w http.ResponseWriter, r *http.Req
 
 	}
 
+	// ------------- Optional header parameter "X-Hub-Geometry-Expected-Foreign-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Expected-Foreign-Id")]; found {
+		var XHubGeometryExpectedForeignId HeaderExpectedGeometryForeignId
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Expected-Foreign-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Expected-Foreign-Id", valueList[0], &XHubGeometryExpectedForeignId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Expected-Foreign-Id", Err: err})
+			return
+		}
+
+		params.XHubGeometryExpectedForeignId = &XHubGeometryExpectedForeignId
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteZone(w, r, zoneId, params)
 	}))
@@ -5601,6 +5679,25 @@ func (siw *ServerInterfaceWrapper) UpdateZone(w http.ResponseWriter, r *http.Req
 		}
 
 		params.XHubGeometryReceipt = &XHubGeometryReceipt
+
+	}
+
+	// ------------- Optional header parameter "X-Hub-Geometry-Expected-Foreign-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Hub-Geometry-Expected-Foreign-Id")]; found {
+		var XHubGeometryExpectedForeignId HeaderExpectedGeometryForeignId
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Hub-Geometry-Expected-Foreign-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Hub-Geometry-Expected-Foreign-Id", valueList[0], &XHubGeometryExpectedForeignId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Hub-Geometry-Expected-Foreign-Id", Err: err})
+			return
+		}
+
+		params.XHubGeometryExpectedForeignId = &XHubGeometryExpectedForeignId
 
 	}
 
@@ -5972,6 +6069,8 @@ type BadRequestJSONResponse ErrorResponse
 
 type ForbiddenJSONResponse ErrorResponse
 
+type GeometrySourceChangedJSONResponse ErrorResponse
+
 type GeometryWriteConflictJSONResponse ErrorResponse
 
 type IngestUnavailableJSONResponse ErrorResponse
@@ -6332,6 +6431,22 @@ func (response DeleteFence409JSONResponse) VisitDeleteFenceResponse(w http.Respo
 	return err
 }
 
+type DeleteFence412JSONResponse struct {
+	GeometrySourceChangedJSONResponse
+}
+
+func (response DeleteFence412JSONResponse) VisitDeleteFenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetFenceRequestObject struct {
 	FenceId FenceId `json:"fenceId"`
 	Params  GetFenceParams
@@ -6495,6 +6610,22 @@ func (response UpdateFence409JSONResponse) VisitUpdateFenceResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateFence412JSONResponse struct {
+	GeometrySourceChangedJSONResponse
+}
+
+func (response UpdateFence412JSONResponse) VisitUpdateFenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(412)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9259,6 +9390,22 @@ func (response DeleteZone409JSONResponse) VisitDeleteZoneResponse(w http.Respons
 	return err
 }
 
+type DeleteZone412JSONResponse struct {
+	GeometrySourceChangedJSONResponse
+}
+
+func (response DeleteZone412JSONResponse) VisitDeleteZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetZoneRequestObject struct {
 	ZoneId ZoneId `json:"zoneId"`
 }
@@ -9421,6 +9568,22 @@ func (response UpdateZone409JSONResponse) VisitUpdateZoneResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateZone412JSONResponse struct {
+	GeometrySourceChangedJSONResponse
+}
+
+func (response UpdateZone412JSONResponse) VisitUpdateZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(412)
 	_, err := buf.WriteTo(w)
 	return err
 }

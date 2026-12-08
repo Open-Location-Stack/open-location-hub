@@ -423,11 +423,16 @@ func (s *Service) UpdateZone(ctx context.Context, id openapi_types.UUID, body js
 	}
 	var row sqlcgen.Zone
 	workspace := geometryWorkspaceID(ctx)
+	expected := expectedGeometryForeignID(ctx)
+	if expected.Valid && (zone.ForeignId == nil || *zone.ForeignId != expected.String) {
+		return gen.Zone{}, badRequest("body foreign_id must match the expected foreign ID")
+	}
 	err = s.writeGeometryWithReceipt(ctx, metadataTypeZone, id, false, func(queries sqlcgen.Querier) ([]byte, error) {
 		var writeErr error
 		if workspace.Valid {
 			row, writeErr = queries.UpdateWorkspaceZone(ctx, sqlcgen.UpdateWorkspaceZoneParams{
 				WorkspaceID: workspace, ID: uuidParam(id), Type: zone.Type, ForeignID: textParam(zone.ForeignId), Payload: payload,
+				ExpectedForeignID: expected,
 			})
 		} else {
 			row, writeErr = queries.UpdateZone(ctx, sqlcgen.UpdateZoneParams{
@@ -462,7 +467,9 @@ func (s *Service) DeleteZone(ctx context.Context, id openapi_types.UUID) error {
 	err := s.writeGeometryWithReceipt(ctx, metadataTypeZone, id, true, func(queries sqlcgen.Querier) ([]byte, error) {
 		var writeErr error
 		if workspace.Valid {
-			owner, writeErr = queries.DeleteWorkspaceZone(ctx, sqlcgen.DeleteWorkspaceZoneParams{WorkspaceID: workspace, ID: uuidParam(id)})
+			owner, writeErr = queries.DeleteWorkspaceZone(ctx, sqlcgen.DeleteWorkspaceZoneParams{
+				WorkspaceID: workspace, ID: uuidParam(id), ExpectedForeignID: expectedGeometryForeignID(ctx),
+			})
 		} else {
 			owner, writeErr = queries.DeleteZone(ctx, uuidParam(id))
 		}
@@ -1199,6 +1206,10 @@ func (s *Service) UpdateFence(ctx context.Context, id openapi_types.UUID, body j
 	}
 	var row sqlcgen.Fence
 	workspace := geometryWorkspaceID(ctx)
+	expected := expectedGeometryForeignID(ctx)
+	if expected.Valid && (fence.ForeignId == nil || *fence.ForeignId != expected.String) {
+		return gen.Fence{}, badRequest("body foreign_id must match the expected foreign ID")
+	}
 	operator := geometryScope(ctx).IsOperator()
 	if operator {
 		workspace, err = s.queries.GetFenceWorkspace(ctx, uuidParam(id))
@@ -1217,6 +1228,7 @@ func (s *Service) UpdateFence(ctx context.Context, id openapi_types.UUID, body j
 		if workspace.Valid || operator {
 			row, writeErr = queries.UpdateFenceWithOwner(ctx, sqlcgen.UpdateFenceWithOwnerParams{
 				WorkspaceID: workspace, ID: uuidParam(id), Name: textParam(fence.Name), ForeignID: textParam(fence.ForeignId), Payload: payload,
+				ExpectedForeignID: expected,
 			})
 		} else {
 			row, writeErr = queries.UpdateFence(ctx, sqlcgen.UpdateFenceParams{
@@ -1250,7 +1262,9 @@ func (s *Service) DeleteFence(ctx context.Context, id openapi_types.UUID) error 
 	err := s.writeGeometryWithReceipt(ctx, metadataTypeFence, id, true, func(queries sqlcgen.Querier) ([]byte, error) {
 		var writeErr error
 		if workspace.Valid {
-			owner, writeErr = queries.DeleteWorkspaceFence(ctx, sqlcgen.DeleteWorkspaceFenceParams{WorkspaceID: workspace, ID: uuidParam(id)})
+			owner, writeErr = queries.DeleteWorkspaceFence(ctx, sqlcgen.DeleteWorkspaceFenceParams{
+				WorkspaceID: workspace, ID: uuidParam(id), ExpectedForeignID: expectedGeometryForeignID(ctx),
+			})
 		} else {
 			owner, writeErr = queries.DeleteFence(ctx, uuidParam(id))
 		}

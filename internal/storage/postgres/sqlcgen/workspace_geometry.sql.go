@@ -14,16 +14,18 @@ import (
 const deleteWorkspaceFence = `-- name: DeleteWorkspaceFence :one
 DELETE FROM fences
 WHERE workspace_id = $1 AND id = $2
+  AND ($3::text IS NULL OR foreign_id = $3)
 RETURNING workspace_id
 `
 
 type DeleteWorkspaceFenceParams struct {
-	WorkspaceID pgtype.Text
-	ID          pgtype.UUID
+	WorkspaceID       pgtype.Text
+	ID                pgtype.UUID
+	ExpectedForeignID pgtype.Text
 }
 
 func (q *Queries) DeleteWorkspaceFence(ctx context.Context, arg DeleteWorkspaceFenceParams) (pgtype.Text, error) {
-	row := q.db.QueryRow(ctx, deleteWorkspaceFence, arg.WorkspaceID, arg.ID)
+	row := q.db.QueryRow(ctx, deleteWorkspaceFence, arg.WorkspaceID, arg.ID, arg.ExpectedForeignID)
 	var workspace_id pgtype.Text
 	err := row.Scan(&workspace_id)
 	return workspace_id, err
@@ -32,16 +34,18 @@ func (q *Queries) DeleteWorkspaceFence(ctx context.Context, arg DeleteWorkspaceF
 const deleteWorkspaceZone = `-- name: DeleteWorkspaceZone :one
 DELETE FROM zones
 WHERE workspace_id = $1 AND id = $2
+  AND ($3::text IS NULL OR foreign_id = $3)
 RETURNING workspace_id
 `
 
 type DeleteWorkspaceZoneParams struct {
-	WorkspaceID pgtype.Text
-	ID          pgtype.UUID
+	WorkspaceID       pgtype.Text
+	ID                pgtype.UUID
+	ExpectedForeignID pgtype.Text
 }
 
 func (q *Queries) DeleteWorkspaceZone(ctx context.Context, arg DeleteWorkspaceZoneParams) (pgtype.Text, error) {
-	row := q.db.QueryRow(ctx, deleteWorkspaceZone, arg.WorkspaceID, arg.ID)
+	row := q.db.QueryRow(ctx, deleteWorkspaceZone, arg.WorkspaceID, arg.ID, arg.ExpectedForeignID)
 	var workspace_id pgtype.Text
 	err := row.Scan(&workspace_id)
 	return workspace_id, err
@@ -226,15 +230,17 @@ SET name = $1,
     payload = $3,
     updated_at = NOW()
 WHERE workspace_id IS NOT DISTINCT FROM $4 AND id = $5
+  AND ($6::text IS NULL OR foreign_id = $6)
 RETURNING id, name, foreign_id, payload, created_at, updated_at, workspace_id, zone_ref
 `
 
 type UpdateFenceWithOwnerParams struct {
-	Name        pgtype.Text
-	ForeignID   pgtype.Text
-	Payload     []byte
-	WorkspaceID pgtype.Text
-	ID          pgtype.UUID
+	Name              pgtype.Text
+	ForeignID         pgtype.Text
+	Payload           []byte
+	WorkspaceID       pgtype.Text
+	ID                pgtype.UUID
+	ExpectedForeignID pgtype.Text
 }
 
 func (q *Queries) UpdateFenceWithOwner(ctx context.Context, arg UpdateFenceWithOwnerParams) (Fence, error) {
@@ -244,6 +250,7 @@ func (q *Queries) UpdateFenceWithOwner(ctx context.Context, arg UpdateFenceWithO
 		arg.Payload,
 		arg.WorkspaceID,
 		arg.ID,
+		arg.ExpectedForeignID,
 	)
 	var i Fence
 	err := row.Scan(
@@ -266,15 +273,17 @@ SET type = $1,
     payload = $3,
     updated_at = NOW()
 WHERE workspace_id = $4 AND id = $5
+  AND ($6::text IS NULL OR foreign_id = $6)
 RETURNING id, type, foreign_id, payload, created_at, updated_at, workspace_id
 `
 
 type UpdateWorkspaceZoneParams struct {
-	Type        string
-	ForeignID   pgtype.Text
-	Payload     []byte
-	WorkspaceID pgtype.Text
-	ID          pgtype.UUID
+	Type              string
+	ForeignID         pgtype.Text
+	Payload           []byte
+	WorkspaceID       pgtype.Text
+	ID                pgtype.UUID
+	ExpectedForeignID pgtype.Text
 }
 
 func (q *Queries) UpdateWorkspaceZone(ctx context.Context, arg UpdateWorkspaceZoneParams) (Zone, error) {
@@ -284,6 +293,7 @@ func (q *Queries) UpdateWorkspaceZone(ctx context.Context, arg UpdateWorkspaceZo
 		arg.Payload,
 		arg.WorkspaceID,
 		arg.ID,
+		arg.ExpectedForeignID,
 	)
 	var i Zone
 	err := row.Scan(

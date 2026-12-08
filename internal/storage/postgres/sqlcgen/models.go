@@ -56,6 +56,13 @@ type HubGeometryCommitReceipt struct {
 	GeometryPayloadSha256 pgtype.Text
 }
 
+type HubGeometryTombstoneSource struct {
+	WorkspaceID                string
+	ResourceKind               string
+	ResourceID                 string
+	GeometryTombstoneForeignID pgtype.Text
+}
+
 type HubMetadatum struct {
 	SingletonID int16
 	HubID       pgtype.UUID
@@ -65,12 +72,13 @@ type HubMetadatum struct {
 }
 
 type HubResourceOwnershipClaim struct {
-	ResourceKind          string
-	ResourceID            string
-	WorkspaceID           string
-	GeometryRevision      pgtype.Int8
-	GeometryDeleted       pgtype.Bool
-	GeometryPayloadSha256 pgtype.Text
+	ResourceKind               string
+	ResourceID                 string
+	WorkspaceID                string
+	GeometryRevision           pgtype.Int8
+	GeometryDeleted            pgtype.Bool
+	GeometryPayloadSha256      pgtype.Text
+	GeometryTombstoneForeignID pgtype.Text
 }
 
 type Provider struct {
