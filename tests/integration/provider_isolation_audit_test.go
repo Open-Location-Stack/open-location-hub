@@ -82,6 +82,49 @@ func TestDexProviderIsolation(t *testing.T) {
 		a.status(t, http.MethodGet, "/v2/providers/"+auditProviderA+"/location", suite.readerToken, nil, http.StatusOK)
 		a.waitMotion(t, auditTrackableA, auditProviderA)
 	})
+	t.Run("mqtt_scoped_topics_enforce_publication_identity", func(t *testing.T) {
+		// The disposable broker is open. This checks Hub admission on the
+		// configured topic; production relies on broker-authenticated write ACLs.
+		publisher := mqttPublisher(t, suite.brokerURL)
+		defer publisher.Disconnect(250)
+		publish := func(provider string, payload any) {
+			t.Helper()
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := publishMQTT(publisher, mqtt.TopicLocationPub(provider), raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+		location := func(provider string) string {
+			_, raw := a.call(t, http.MethodGet, "/v2/providers/"+provider+"/location", suite.adminToken, nil)
+			return string(raw)
+		}
+		const accepted = "mqtt-authorized-location"
+		publish(auditProviderA, auditLocation(auditProviderA, auditZoneA, accepted))
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			if strings.Contains(location(auditProviderA), accepted) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("operator never saw the authorized MQTT observation")
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		const rejectedPrefix = "mqtt-rejected-"
+		publish(auditProviderA, []any{
+			auditLocation(auditProviderA, auditZoneA, rejectedPrefix+"valid-prefix"),
+			auditLocation(auditProviderB, auditZoneB, rejectedPrefix+"foreign-item"),
+		})
+		publish(auditProviderB, auditLocation(auditProviderB, auditZoneB, rejectedPrefix+"unregistered-topic"))
+		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+			if strings.Contains(location(auditProviderA), rejectedPrefix) || strings.Contains(location(auditProviderB), rejectedPrefix) {
+				t.Fatal("operator saw an observation from a rejected MQTT publication")
+			}
+		}
+	})
 	t.Run("path_body_provider_mismatch_cannot_write_foreign_state", func(t *testing.T) {
 		status, _ := a.call(t, http.MethodPut, "/v2/providers/"+auditProviderA+"/location", suite.readerToken, auditLocation(auditProviderB, auditZoneA, t.Name()))
 		// The standard per-provider route may take precedence over the body ID;
@@ -465,6 +508,7 @@ func prepareProviderIsolationFixture(suite *integrationSuite, request *testconta
 		return err
 	}
 	request.Env["AUTH_SCOPE_BINDINGS_FILE"] = bindingPath
+	request.Env["MQTT_TRUSTED_LOCATION_PROVIDERS"] = auditProviderA
 	request.Files = append(request.Files, testcontainers.ContainerFile{
 		Reader: bytes.NewReader(content), ContainerFilePath: bindingPath, FileMode: 0o444,
 	})

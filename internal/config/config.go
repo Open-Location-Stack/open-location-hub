@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/formation-res/open-location-hub/internal/ingest"
 	"github.com/google/uuid"
@@ -30,6 +32,7 @@ type Config struct {
 	MQTTHandlerWorkers                    int
 	MQTTHandlerBuffer                     int
 	MQTTPublishWorkers                    int
+	MQTTTrustedLocationProviders          []string
 	WebSocketWriteTimeout                 time.Duration
 	WebSocketReadTimeout                  time.Duration
 	WebSocketPingInterval                 time.Duration
@@ -139,6 +142,7 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 		MQTTHandlerWorkers:                    intEnvWithLookup(lookup, "MQTT_HANDLER_WORKERS", 4),
 		MQTTHandlerBuffer:                     intEnvWithLookup(lookup, "MQTT_HANDLER_BUFFER", 1024),
 		MQTTPublishWorkers:                    intEnvWithLookup(lookup, "MQTT_PUBLISH_WORKERS", 16),
+		MQTTTrustedLocationProviders:          csvEnvWithLookup(lookup, "MQTT_TRUSTED_LOCATION_PROVIDERS", ""),
 		MQTTBrokerURL:                         envWithLookup(lookup, "MQTT_BROKER_URL", "tcp://localhost:1883"),
 		WebSocketWriteTimeout:                 durationEnvWithLookup(lookup, "WEBSOCKET_WRITE_TIMEOUT", 5*time.Second),
 		WebSocketReadTimeout:                  durationEnvWithLookup(lookup, "WEBSOCKET_READ_TIMEOUT", time.Minute),
@@ -189,6 +193,21 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 
 	if err := cfg.Auth.Validate(); err != nil {
 		return Config{}, err
+	}
+	if ids := cfg.MQTTTrustedLocationProviders; len(ids) != 0 {
+		if cfg.Auth.ScopeBindingsFile == "" {
+			return Config{}, fmt.Errorf("MQTT_TRUSTED_LOCATION_PROVIDERS requires AUTH_SCOPE_BINDINGS_FILE")
+		}
+		seen := make(map[string]struct{}, len(ids))
+		for i, id := range ids {
+			if id == "" || !utf8.ValidString(id) || strings.ContainsAny(id, "/+#") || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+				return Config{}, fmt.Errorf("MQTT_TRUSTED_LOCATION_PROVIDERS entry %d must be one nonempty literal MQTT topic level", i+1)
+			}
+			if _, ok := seen[id]; ok {
+				return Config{}, fmt.Errorf("MQTT_TRUSTED_LOCATION_PROVIDERS entry %d repeats a provider", i+1)
+			}
+			seen[id] = struct{}{}
+		}
 	}
 	if cfg.StateLocationTTL <= 0 {
 		return Config{}, fmt.Errorf("STATE_LOCATION_TTL must be > 0")

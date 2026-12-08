@@ -237,7 +237,7 @@ func (c *Client) subscribe(client mqttConnection, filter string) error {
 // TopicLocationPub returns the OMLOX MQTT topic for provider-supplied
 // published locations.
 func TopicLocationPub(providerID string) string {
-	return fmt.Sprintf("/omlox/json/location_updates/pub/%s", providerID)
+	return locationPublicationPrefix + providerID
 }
 
 // TopicLocationLocal returns the OMLOX MQTT topic for local-coordinate
@@ -254,19 +254,19 @@ func TopicLocationEPSG4326(providerID string) string {
 
 // TopicProximity returns the OMLOX MQTT topic for proximity updates.
 func TopicProximity(source, providerID string) string {
-	return fmt.Sprintf("/omlox/json/proximity_updates/%s/%s", source, providerID)
+	return proximityPublicationPrefix + source + "/" + providerID
 }
 
 // TopicLocationPubWildcard returns the wildcard subscription topic for
 // provider-supplied published locations.
 func TopicLocationPubWildcard() string {
-	return "/omlox/json/location_updates/pub/+"
+	return locationPublicationPrefix + "+"
 }
 
 // TopicProximityWildcard returns the wildcard subscription topic for proximity
 // updates.
 func TopicProximityWildcard() string {
-	return "/omlox/json/proximity_updates/+/#"
+	return proximityPublicationPrefix + "+/+"
 }
 
 // TopicFenceEvent returns the OMLOX MQTT topic for a fence event stream.

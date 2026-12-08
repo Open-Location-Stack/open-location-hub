@@ -1,9 +1,36 @@
 package config
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
+
+func TestTrustedMQTTProvidersRequireExactWorkspaceBindings(t *testing.T) {
+	t.Parallel()
+	for _, list := range []string{"workspace-a, workspace-b", "+", "#", "workspace/a", "a\x00b", "workspace-a,", "workspace-a,workspace-a"} {
+		t.Run(list, func(t *testing.T) {
+			settings := map[string]string{
+				"AUTH_MODE":                       "static",
+				"AUTH_STATIC_PUBLIC_KEYS":         "key",
+				"AUTH_SCOPE_BINDINGS_FILE":        "bindings.json",
+				"AUTH_ISSUER":                     "https://identity.example.com",
+				"MQTT_TRUSTED_LOCATION_PROVIDERS": list,
+			}
+			cfg, err := configFromMap(settings)
+			if list == "workspace-a, workspace-b" {
+				if err != nil || !slices.Equal(cfg.MQTTTrustedLocationProviders, []string{"workspace-a", "workspace-b"}) {
+					t.Fatalf("expected the configured MQTT providers: %v, %v", cfg.MQTTTrustedLocationProviders, err)
+				}
+				delete(settings, "AUTH_SCOPE_BINDINGS_FILE")
+				_, err = configFromMap(settings)
+			}
+			if err == nil {
+				t.Fatal("accepted unsafe MQTT provider configuration")
+			}
+		})
+	}
+}
 
 func configFromMap(values map[string]string) (Config, error) {
 	return fromLookupEnv(func(key string) (string, bool) {

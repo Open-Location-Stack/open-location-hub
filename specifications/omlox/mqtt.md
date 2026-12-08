@@ -74,6 +74,10 @@ Behavior:
 Payload:
 - `Location`
 
+The Hub accepts one location or a JSON array. Every item's `provider_id`
+must exactly match the actual topic's provider level. A mismatch rejects the
+entire publication before processing.
+
 #### `/omlox/json/location_updates/local/{provider_id}`
 
 Hub-generated output only.
@@ -121,8 +125,20 @@ Behavior:
 Payload:
 - `Proximity`
 
+The Hub accepts one proximity or a JSON array. Every item's `source` and
+`provider_id` must exactly match the two levels in the actual topic. A mismatch
+rejects the entire publication before processing.
+
 Operational note from the PDF:
 - a hub that handles all zones may subscribe broadly to `/omlox/json/proximity_updates/#`
+
+In a Hub with trusted workspace bindings, the operator can enable exact MQTT
+location topics through `MQTT_TRUSTED_LOCATION_PROVIDERS`. The broker must
+authenticate partners and restrict each partner to publishing on its granted
+topic. The Hub derives workspace authority from that operator configuration.
+Scoped ingress applies the same trackable and zone checks as REST and
+WebSocket. Scoped proximity ingest is unavailable because its payload cannot
+identify a trackable. See [trusted MQTT location ingress](../../docs/configuration.md#trusted-mqtt-location-ingress).
 
 ### Fence events
 

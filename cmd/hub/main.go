@@ -321,44 +321,8 @@ func runGatewayAttempt(ctx context.Context, rt runtimeDeps, cfg config.Config, l
 	rpcSpan.End()
 	defer func() { _ = rpcBridge.Close() }()
 
-	if err := mq.Subscribe(mqtt.TopicLocationPubWildcard(), func(ctx context.Context, _ string, payload []byte) error {
-		ctx = observability.WithIngestTransport(ctx, "mqtt")
-		switch firstNonWhitespaceByte(payload) {
-		case '[':
-			var body []gen.Location
-			if err := json.Unmarshal(payload, &body); err != nil {
-				return err
-			}
-			return service.ProcessLocations(ctx, body)
-		default:
-			var single gen.Location
-			if err := json.Unmarshal(payload, &single); err != nil {
-				return err
-			}
-			return service.ProcessLocations(ctx, []gen.Location{single})
-		}
-	}); err != nil {
-		return fmt.Errorf("mqtt location subscription failed: %w", err)
-	}
-
-	if err := mq.Subscribe(mqtt.TopicProximityWildcard(), func(ctx context.Context, _ string, payload []byte) error {
-		ctx = observability.WithIngestTransport(ctx, "mqtt")
-		switch firstNonWhitespaceByte(payload) {
-		case '[':
-			var body []gen.Proximity
-			if err := json.Unmarshal(payload, &body); err != nil {
-				return err
-			}
-			return service.ProcessProximities(ctx, body)
-		default:
-			var single gen.Proximity
-			if err := json.Unmarshal(payload, &single); err != nil {
-				return err
-			}
-			return service.ProcessProximities(ctx, []gen.Proximity{single})
-		}
-	}); err != nil {
-		return fmt.Errorf("mqtt proximity subscription failed: %w", err)
+	if err := subscribeMQTTObservations(mq, service, cfg); err != nil {
+		return err
 	}
 
 	r := chi.NewRouter()

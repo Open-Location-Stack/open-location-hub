@@ -19,6 +19,7 @@ Runtime lifecycle behavior:
 - `MQTT_HANDLER_WORKERS` (positive integer, default `4`)
 - `MQTT_HANDLER_BUFFER` (positive integer, default `1024`)
 - `MQTT_PUBLISH_WORKERS` (positive integer, default `16`)
+- `MQTT_TRUSTED_LOCATION_PROVIDERS` (optional comma-separated exact workspace provider IDs for scoped MQTT location ingress)
 - `WEBSOCKET_WRITE_TIMEOUT` (duration, default `5s`)
 - `WEBSOCKET_READ_TIMEOUT` (duration, default `1m`)
 - `WEBSOCKET_PING_INTERVAL` (duration, default `30s`)
@@ -40,6 +41,25 @@ HTTP request decoding behavior:
 - JSON request bodies are capped by `HTTP_REQUEST_BODY_LIMIT_BYTES` before decode work proceeds
 - the REST/RPC handler layer accepts exactly one JSON document per request body and rejects trailing JSON tokens
 - unknown JSON object fields remain allowed so forwards-compatible clients are not rejected solely for extension data
+
+### Trusted MQTT location ingress
+
+With `AUTH_SCOPE_BINDINGS_FILE` configured, the Hub accepts no MQTT
+observations until `MQTT_TRUSTED_LOCATION_PROVIDERS` names the allowed
+workspace providers. Each provider ID must be one literal MQTT topic level.
+The Hub subscribes to `/omlox/json/location_updates/pub/<provider_id>` for
+each configured provider. Locations require an explicitly named trackable
+assigned to that workspace provider. Local coordinate sources must resolve
+within the workspace. Proximity ingest is unavailable in this mode because
+the OMLOX proximity payload has no explicit trackable field.
+
+The Hub trusts the configured broker to authenticate each adapter and enforce
+a publish-only grant on its exact location topic. Restrict partner accounts
+from subscribing to Hub output topics and from publishing or subscribing to
+RPC or other workspace topics. Use an authenticated, protected connection
+between the Hub and broker. Install the ACLs and clear any retained ingress
+observations before enabling this allowlist. Partners should publish new
+observations without retention.
 
 ### Explicit trackable addressing
 
