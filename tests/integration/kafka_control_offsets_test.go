@@ -14,6 +14,8 @@ import (
 
 	"github.com/formation-res/open-location-hub/internal/config"
 	"github.com/formation-res/open-location-hub/internal/hub"
+	"github.com/formation-res/open-location-hub/internal/storage/postgres"
+	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
 	"github.com/formation-res/open-location-hub/internal/stream"
 	streampb "github.com/formation-res/open-location-hub/internal/stream/pb"
 	"github.com/moby/moby/client"
@@ -264,10 +266,24 @@ func TestKafkaGatewayResumesAtLastAppliedOffset(t *testing.T) {
 		return record.Offset
 	}
 
+	suite := requireIntegrationSuite(t)
+	host, err := suite.postgres.Host(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := suite.postgres.MappedPort(ctx, "5432/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := postgres.NewPool(ctx, "postgres://postgres:postgres@"+net.JoinHostPort(host, port.Port())+"/openrtls?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
 	bus := hub.NewEventBus()
 	events, unsubscribe := bus.Subscribe(8)
 	defer unsubscribe()
-	service, err := hub.New(zap.NewNop(), nil, bus, hub.Config{HubID: "test-hub"})
+	service, err := hub.NewWithContext(ctx, zap.NewNop(), sqlcgen.New(pg), bus, hub.Config{HubID: "test-hub"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,41 +292,55 @@ func TestKafkaGatewayResumesAtLastAppliedOffset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer delivery.Close()
-	startReader := func() (context.CancelFunc, <-chan error) {
-		readerCtx, stop := context.WithCancel(ctx)
-		done := make(chan error, 1)
-		go func() { done <- delivery.Run(readerCtx, service) }()
-		return stop, done
+	t.Cleanup(delivery.Close)
+	type reader struct {
+		stop context.CancelFunc
+		done chan struct{}
+		err  error
 	}
-	expectObservation := func(want string, done <-chan error) {
+	startReader := func() *reader {
+		readerCtx, stop := context.WithCancel(ctx)
+		session := &reader{stop: stop, done: make(chan struct{})}
+		go func() {
+			session.err = delivery.Run(readerCtx, service)
+			close(session.done)
+		}()
+		t.Cleanup(func() {
+			session.stop()
+			<-session.done
+		})
+		return session
+	}
+	expectObservation := func(want string, session *reader) {
 		t.Helper()
 		select {
 		case event := <-events:
 			if source := event.Payload.(hub.LocationEnvelope).Location.Source; source != want {
 				t.Fatalf("delivered source %s, want %s", source, want)
 			}
-		case err := <-done:
-			t.Fatalf("gateway delivery stopped: %v", err)
+		case <-session.done:
+			t.Fatalf("gateway delivery stopped: %v", session.err)
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
 	}
-	stop, done := startReader()
+	session := startReader()
 	appendObservation("before-outage")
-	expectObservation("before-outage", done)
+	expectObservation("before-outage", session)
 
 	if _, err := docker.ContainerPause(ctx, container.GetContainerID(), client.ContainerPauseOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var outageErr error
 	select {
-	case outageErr = <-done:
+	case <-session.done:
+		outageErr = session.err
 	case <-ctx.Done():
-		stop()
 	}
-	stop()
-	if _, err := docker.ContainerUnpause(context.WithoutCancel(ctx), container.GetContainerID(), client.ContainerUnpauseOptions{}); err != nil {
+	session.stop()
+	unpause, cancelUnpause := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancelUnpause()
+	if _, err := docker.ContainerUnpause(unpause, container.GetContainerID(), client.ContainerUnpauseOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if !errors.Is(outageErr, context.DeadlineExceeded) {
@@ -320,11 +350,12 @@ func TestKafkaGatewayResumesAtLastAppliedOffset(t *testing.T) {
 	if err := delivery.Reconnect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	stop, done = startReader()
-	expectObservation("during-recovery", done)
-	stop()
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	session = startReader()
+	expectObservation("during-recovery", session)
+	session.stop()
+	<-session.done
+	if session.err != nil {
+		t.Fatal(session.err)
 	}
 
 	lost := appendObservation("expired-before-reconnect")

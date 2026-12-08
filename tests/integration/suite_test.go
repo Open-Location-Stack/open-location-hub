@@ -247,7 +247,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()`},
 			"OTEL_SERVICE_NAME":           "open-location-hub-integration",
 			"OTEL_DEPLOYMENT_ENVIRONMENT": "integration-test",
 		},
-		WaitingFor: wait.ForHTTP("/healthz").
+		WaitingFor: wait.ForHTTP("/readyz").
 			WithPort("8080/tcp").
 			WithStartupTimeout(90 * time.Second),
 	}
