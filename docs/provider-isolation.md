@@ -83,6 +83,16 @@ fences before removing the zone they reference. Legacy geometry
 with no owner is visible through unscoped operations. The zone transform and
 zone-derived fence routes apply the workspace check to the requested zone.
 
+## Live WebSocket subscriptions
+
+Each workspace subscription binds to the verified token and expires with it.
+The Hub checks the provider, any referenced trackables and fences, and local
+source zones before projection and queueing. Foreign resource filters and
+unresolved ownership fail closed. Workspace clients receive verified metadata
+creates and updates. Metadata deletes need an authoritative tombstone owner
+before they can be delivered to workspace clients. Workspace collision
+subscriptions require a verified mapping for every participant.
+
 ## Required for shared hosting
 
 - Resolve workspace and provider grants from the verified caller and a

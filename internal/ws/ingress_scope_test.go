@@ -155,7 +155,12 @@ func ingressScopeAuth(t *testing.T) (config.AuthConfig, auth.Authenticator, *aut
 	]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(permissionsPath, []byte("agent:\n  /v2/providers/*: [UPDATE_ANY]\n  websocket:\n    publish: [location_updates, proximity_updates]\n"), 0o600); err != nil {
+	if err := os.WriteFile(permissionsPath, []byte(`agent:
+  /v2/providers/*: [UPDATE_ANY]
+  websocket:
+    publish: [location_updates, proximity_updates]
+    subscribe: [location_updates, trackable_motions, fence_events, metadata_changes, proximity_updates, collision_events]
+`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.AuthConfig{Enabled: true, Mode: "static", Issuer: issuer, Audience: []string{"hub"}, AllowedAlgs: []string{"RS256"},

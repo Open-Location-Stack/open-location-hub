@@ -14,9 +14,10 @@ type subscriptionProjector interface {
 }
 
 type projectionKey struct {
-	index int
-	crs   string
-	zone  string
+	index     int
+	crs       string
+	zone      string
+	workspace string
 }
 
 type projectionResult struct {
@@ -27,13 +28,14 @@ type projectionResult struct {
 // One cache belongs to one broadcast batch and is shared by its connections.
 // Event indexes are only meaningful within that batch; nothing survives it.
 type projectionCache struct {
-	projector subscriptionProjector
-	streaming bool
-	results   map[projectionKey]projectionResult
+	projector        subscriptionProjector
+	streaming        bool
+	workspaceContext context.Context
+	results          map[projectionKey]projectionResult
 }
 
 func newProjectionCache(projector subscriptionProjector, streaming bool) *projectionCache {
-	return &projectionCache{projector: projector, streaming: streaming, results: make(map[projectionKey]projectionResult)}
+	return &projectionCache{projector: projector, streaming: streaming, workspaceContext: context.Background(), results: make(map[projectionKey]projectionResult)}
 }
 
 func projectionParams(filter any) (string, string) {
@@ -56,6 +58,12 @@ func projectSubscription(sub subscription, events []hub.Event, cache *projection
 		crs = "EPSG:4326"
 	}
 	native := crs == "local" && zone == ""
+	ctx := context.Background()
+	workspace := ""
+	if sub.workspace != nil {
+		workspace = sub.workspace.provider
+		ctx = sub.workspace.context(cache.workspaceContext)
+	}
 	switch f := sub.filter.(type) {
 	case locationFilter:
 		f.CRS, f.ZoneID = "", ""
@@ -74,10 +82,10 @@ func projectSubscription(sub subscription, events []hub.Event, cache *projection
 		if !matchesProjectionInput(sub, event, native, cache.streaming) {
 			continue
 		}
-		key := projectionKey{index: i, crs: crs, zone: zone}
+		key := projectionKey{index: i, crs: crs, zone: zone, workspace: workspace}
 		result, exists := cache.results[key]
 		if !exists {
-			result = cache.project(event, crs, zone, native)
+			result = cache.project(ctx, event, crs, zone, native)
 			cache.results[key] = result
 		}
 		if result.ok {
@@ -119,13 +127,13 @@ func matchesProjectionInput(sub subscription, event hub.Event, native, streaming
 	}
 }
 
-func (c *projectionCache) project(event hub.Event, crs, zone string, native bool) projectionResult {
+func (c *projectionCache) project(ctx context.Context, event hub.Event, crs, zone string, native bool) projectionResult {
 	switch envelope := event.Payload.(type) {
 	case hub.LocationEnvelope:
 		if crs == "EPSG:4326" && zone == "" && envelope.Location.Crs != nil && *envelope.Location.Crs == crs && envelope.GeoJSON.Type == "FeatureCollection" {
 			return projectionResult{event: event, ok: true}
 		}
-		loc, err := c.projector.ProjectLocation(context.Background(), envelope.Location, crs, zone)
+		loc, err := c.projector.ProjectLocation(ctx, envelope.Location, crs, zone)
 		if err != nil {
 			return projectionResult{}
 		}
@@ -138,7 +146,7 @@ func (c *projectionCache) project(event hub.Event, crs, zone string, native bool
 		if native && envelope.Original != nil {
 			motion = *envelope.Original
 		}
-		motion, err := c.projector.ProjectMotion(context.Background(), motion, crs, zone)
+		motion, err := c.projector.ProjectMotion(ctx, motion, crs, zone)
 		if err != nil {
 			return projectionResult{}
 		}
@@ -147,7 +155,7 @@ func (c *projectionCache) project(event hub.Event, crs, zone string, native bool
 		if crs == "EPSG:4326" && zone == "" && event.Scope == hub.ScopeEPSG4326 {
 			return projectionResult{event: event, ok: true}
 		}
-		collision, err := c.projector.ProjectCollision(context.Background(), envelope.Event, crs, zone)
+		collision, err := c.projector.ProjectCollision(ctx, envelope.Event, crs, zone)
 		if err != nil {
 			return projectionResult{}
 		}

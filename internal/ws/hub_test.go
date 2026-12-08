@@ -203,13 +203,13 @@ func TestSendWrapperCoalescesHotTopicsWhenOutboundBufferIsFull(t *testing.T) {
 	h := New(zap.NewNop(), nil, bus, nil, nil, config.AuthConfig{Enabled: false, Mode: "none"}, time.Second, 3*time.Second, time.Second, 1, 32, true)
 	conn := &connection{
 		hub:     h,
-		send:    make(chan []byte, 1),
-		pending: map[string][]byte{},
+		send:    make(chan outboundFrame, 1),
+		pending: map[string]outboundFrame{},
 		done:    make(chan struct{}),
 	}
 	subscriptionID := 7
 
-	conn.send <- []byte(`{"buffered":true}`)
+	conn.send <- outboundFrame{payload: []byte(`{"buffered":true}`)}
 	conn.sendWrapper(wrapper{Event: "message", Topic: topicLocationUpdates, SubscriptionID: &subscriptionID, Payload: json.RawMessage(`[{"source":"old"}]`)})
 	conn.sendWrapper(wrapper{Event: "message", Topic: topicLocationUpdates, SubscriptionID: &subscriptionID, Payload: json.RawMessage(`[{"source":"new"}]`)})
 
@@ -227,7 +227,7 @@ func TestSendWrapperCoalescesHotTopicsWhenOutboundBufferIsFull(t *testing.T) {
 		t.Fatal("expected pending payload to flush once channel has room")
 	}
 
-	raw := <-conn.send
+	raw := (<-conn.send).payload
 	var msg wrapper
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		t.Fatalf("decode coalesced wrapper failed: %v", err)
@@ -244,13 +244,13 @@ func TestSendWrapperReservesOutboundCapacityForDiscreteEvents(t *testing.T) {
 	h := New(zap.NewNop(), nil, bus, nil, nil, config.AuthConfig{Enabled: false, Mode: "none"}, time.Second, 3*time.Second, time.Second, 1, 32, true)
 	conn := &connection{
 		hub:     h,
-		send:    make(chan []byte, 2),
-		pending: map[string][]byte{},
+		send:    make(chan outboundFrame, 2),
+		pending: map[string]outboundFrame{},
 		done:    make(chan struct{}),
 	}
 	subscriptionID := 9
 
-	conn.send <- []byte(`{"buffered":true}`)
+	conn.send <- outboundFrame{payload: []byte(`{"buffered":true}`)}
 	fence := wrapper{Event: "message", Topic: topicFenceEvents, SubscriptionID: &subscriptionID, Payload: json.RawMessage(`[{"id":"fence-1"}]`)}
 	conn.sendWrapper(fence)
 	if got := h.stats.Snapshot().WebSocketOutboundDrops; got != 0 || len(conn.send) != 2 {

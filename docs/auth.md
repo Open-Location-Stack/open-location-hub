@@ -77,8 +77,7 @@ it. For a reviewed adoption, set the provider row's `workspace_id` to its exact
 carry no authorization. Ownership remains recorded after the provider is
 deleted.
 
-Related-resource results, Kafka processing, and live subscriptions still
-require separate scope enforcement for a shared Hub.
+Related-resource results and Kafka processing have separate scope checks.
 
 A workspace-bound caller submits locations for its bound provider and names
 one owned trackable assigned to that provider per observation. Proximity
@@ -93,6 +92,13 @@ query, edit, or delete its own trackables. Lists, summaries, and derived motion
 reads use that same owner. Trackable assignments can contain only the
 workspace's provider. Legacy unowned trackables need explicit ownership
 assignment before a scoped caller can access them.
+
+A workspace-bound WebSocket subscription uses the verified workspace and the
+access token's expiration time. The Hub rejects explicit resource filters
+outside that workspace and checks ownership before projecting or queuing
+events. Subscribe with a fresh token to resume live delivery after expiration.
+The Hub suppresses metadata deletes with no trusted former owner and collision
+events without a verified workspace mapping. Topic permissions still apply.
 
 ## Authorization Model
 
