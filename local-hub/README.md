@@ -32,7 +32,7 @@ gateway creates its persisted Hub identity on first startup. The processors
 use that identity and the Compose-network address of PostgreSQL.
 
 ```bash
-curl -fsS --retry 20 --retry-connrefused http://localhost:8080/healthz
+curl -fsS --retry 20 --retry-connrefused http://localhost:8080/readyz
 
 hub_compose() {
   docker compose --env-file .env.example -f docker-compose.yml \

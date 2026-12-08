@@ -46,6 +46,12 @@ type Client struct {
 // NewClient connects using MQTT 5, starts the bounded inbound handler pool,
 // and restores subscriptions after reconnection.
 func NewClient(logger *zap.Logger, brokerURL string, handlers HandlerConfig) (*Client, error) {
+	return NewClientWithContext(context.Background(), logger, brokerURL, handlers)
+}
+
+// NewClientWithContext uses startupCtx for the initial connection. Close owns
+// cancellation of the connected client's background work.
+func NewClientWithContext(startupCtx context.Context, logger *zap.Logger, brokerURL string, handlers HandlerConfig) (*Client, error) {
 	cfg, err := connectionConfig(brokerURL)
 	if err != nil {
 		return nil, err
@@ -70,7 +76,7 @@ func NewClient(logger *zap.Logger, brokerURL string, handlers HandlerConfig) (*C
 		return nil, err
 	}
 	c.inner = manager
-	wait, stop := context.WithTimeout(ctx, 15*time.Second)
+	wait, stop := context.WithTimeout(startupCtx, 15*time.Second)
 	defer stop()
 	if err = manager.AwaitConnection(wait); err != nil {
 		cancel()

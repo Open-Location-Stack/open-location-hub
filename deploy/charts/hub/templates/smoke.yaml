@@ -17,7 +17,7 @@ spec:
   containers:
     - name: health-check
       image: alpine:3.24.2
-      command: ["wget", "-qO-", {{ printf "http://%s:8080/healthz" .Release.Name | quote }}]
+      command: ["wget", "-qO-", {{ printf "http://%s:8080/readyz" .Release.Name | quote }}]
       securityContext:
         {{- include "hub.containerSecurity" . | nindent 8 }}
       resources:

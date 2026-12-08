@@ -115,6 +115,15 @@ live transitions and may be incomplete after a restart. MQTT and WebSocket
 subscriptions provide live delivery. Kafka retention is available to internal
 consumers and replay tools.
 
+The gateway serves `/healthz` while it waits for startup dependencies.
+`/readyz` reflects whether the gateway can serve requests. During detected
+Kafka interruptions, new requests receive HTTP 503 and existing subscribers
+wait for delivery to resume. The gateway reconnects at the next unapplied
+offset of each partition while preserving its in-memory state. Replaced
+topics, changed partitions or offsets outside retention block delivery and
+require operator action. The receiver logs the topic or offset that needs
+attention.
+
 The gateway uses separate position and discrete-event queues for WebSocket
 delivery. Position frames coalesce under load. A connection can drop discrete
 messages when its entire queue fills. MQTT publishes with ordered worker

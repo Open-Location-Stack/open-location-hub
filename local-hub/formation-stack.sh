@@ -84,7 +84,7 @@ case "${1:-}" in
     compose up -d --wait --wait-timeout 90 postgres
     POSTGRES_URL='postgres://postgres:postgres@127.0.0.1:25483/openrtls?sslmode=disable' just migrate-up
     compose up --build -d app
-    curl -fsS --max-time 3 --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 45 http://127.0.0.1:18081/healthz >/dev/null
+    curl -fsS --max-time 3 --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 45 http://127.0.0.1:18081/readyz >/dev/null
     HUB_ID="$(compose exec -T postgres psql -U postgres -d openrtls -Atc 'SELECT hub_id FROM hub_metadata')"
     : "${HUB_ID:?the gateway did not persist a Hub ID}"
     export HUB_ID

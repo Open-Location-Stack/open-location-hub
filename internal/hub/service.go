@@ -151,6 +151,12 @@ func (s *Service) Start(ctx context.Context) {
 // New constructs a Service with the configured dependencies and eagerly loads
 // the in-memory metadata snapshot required by the hot path.
 func New(logger *zap.Logger, queries sqlcgen.Querier, bus *EventBus, cfg Config) (*Service, error) {
+	return NewWithContext(context.Background(), logger, queries, bus, cfg)
+}
+
+// NewWithContext constructs a Service with a cancellable metadata load. The
+// context for ongoing service work is supplied separately to Start.
+func NewWithContext(ctx context.Context, logger *zap.Logger, queries sqlcgen.Querier, bus *EventBus, cfg Config) (*Service, error) {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
@@ -163,7 +169,7 @@ func New(logger *zap.Logger, queries sqlcgen.Querier, bus *EventBus, cfg Config)
 	if cfg.DerivedLocationBuffer <= 0 {
 		cfg.DerivedLocationBuffer = 1024
 	}
-	metadata, err := NewMetadataCache(context.Background(), queries)
+	metadata, err := NewMetadataCache(ctx, queries)
 	if err != nil {
 		return nil, err
 	}

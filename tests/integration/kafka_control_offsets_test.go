@@ -7,18 +7,22 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/formation-res/open-location-hub/internal/config"
+	"github.com/formation-res/open-location-hub/internal/hub"
 	"github.com/formation-res/open-location-hub/internal/stream"
 	streampb "github.com/formation-res/open-location-hub/internal/stream/pb"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
+	"go.uber.org/zap"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -26,7 +30,7 @@ func TestKafkaProcessorsCommitTrailingTransactionMarkers(t *testing.T) {
 	testcontainers.SkipIfProviderIsNotHealthy(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	defer cancel()
-	broker := startMarkerKafka(t, ctx)
+	broker, _ := startMarkerKafka(t, ctx)
 	admin, err := kgo.NewClient(kgo.SeedBrokers(broker))
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +223,118 @@ func truncateKafkaLog(t *testing.T, ctx context.Context, client *kgo.Client, top
 	}
 }
 
-func startMarkerKafka(t *testing.T, ctx context.Context) string {
+func TestKafkaGatewayResumesAtLastAppliedOffset(t *testing.T) {
+	testcontainers.SkipIfProviderIsNotHealthy(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	broker, container := startMarkerKafka(t, ctx)
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer docker.Close()
+	admin, err := kgo.NewClient(kgo.SeedBrokers(broker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	const topic = "delivery"
+	create := kmsg.NewPtrCreateTopicsRequest()
+	create.Topics = []kmsg.CreateTopicsRequestTopic{{Topic: topic, NumPartitions: 1, ReplicationFactor: 1}}
+	created, err := create.RequestWith(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kerr.ErrorForCode(created.Topics[0].ErrorCode); err != nil {
+		t.Fatal(err)
+	}
+	appendObservation := func(source string) int64 {
+		t.Helper()
+		value, err := proto.Marshal(&streampb.Observation{
+			SchemaVersion: 1, OriginHubId: "test-hub", Kind: stream.Location,
+			PayloadJson: fmt.Appendf(nil, `{"provider_id":"gps","provider_type":"gps","source":%q,"crs":"EPSG:4326","position":{"type":"Point","coordinates":[1,0,0]}}`, source),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := admin.ProduceSync(ctx, &kgo.Record{Topic: topic, Partition: 0, Value: value}).First()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record.Offset
+	}
+
+	bus := hub.NewEventBus()
+	events, unsubscribe := bus.Subscribe(8)
+	defer unsubscribe()
+	service, err := hub.New(zap.NewNop(), nil, bus, hub.Config{HubID: "test-hub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.KafkaShadowConfig{Brokers: []string{broker}, Topic: topic, InsecureLocal: true}
+	delivery, err := stream.OpenDelivery(ctx, cfg, "test-hub", stream.DeliveryTopics{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer delivery.Close()
+	startReader := func() (context.CancelFunc, <-chan error) {
+		readerCtx, stop := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- delivery.Run(readerCtx, service) }()
+		return stop, done
+	}
+	expectObservation := func(want string, done <-chan error) {
+		t.Helper()
+		select {
+		case event := <-events:
+			if source := event.Payload.(hub.LocationEnvelope).Location.Source; source != want {
+				t.Fatalf("delivered source %s, want %s", source, want)
+			}
+		case err := <-done:
+			t.Fatalf("gateway delivery stopped: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	stop, done := startReader()
+	appendObservation("before-outage")
+	expectObservation("before-outage", done)
+
+	if _, err := docker.ContainerPause(ctx, container.GetContainerID(), client.ContainerPauseOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var outageErr error
+	select {
+	case outageErr = <-done:
+	case <-ctx.Done():
+		stop()
+	}
+	stop()
+	if _, err := docker.ContainerUnpause(context.WithoutCancel(ctx), container.GetContainerID(), client.ContainerUnpauseOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(outageErr, context.DeadlineExceeded) {
+		t.Fatalf("delivery did not detect the broker outage: %v", outageErr)
+	}
+	appendObservation("during-recovery")
+	if err := delivery.Reconnect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stop, done = startReader()
+	expectObservation("during-recovery", done)
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	lost := appendObservation("expired-before-reconnect")
+	truncateKafkaLog(t, ctx, admin, topic, lost+1)
+	if err := delivery.Reconnect(ctx); err == nil || !strings.Contains(err.Error(), "outside retained bounds") {
+		t.Fatalf("delivery resumed across a retention gap: %v", err)
+	}
+}
+
+func startMarkerKafka(t *testing.T, ctx context.Context) (string, testcontainers.Container) {
 	t.Helper()
 	image := os.Getenv("HUB_TEST_KAFKA_IMAGE")
 	if image == "" {
@@ -278,5 +393,5 @@ auto.create.topics.enable=false
 	if err != nil {
 		t.Fatalf("start isolated Kafka: %v", err)
 	}
-	return address
+	return address, container
 }

@@ -8,7 +8,7 @@ Use the [Kubernetes guide](../deploy/kubernetes/README.md) for deployment.
 Check the gateway and fetch a token from Dex.
 
 ```bash
-curl -fsS http://localhost:8080/healthz
+curl -fsS http://localhost:8080/readyz
 local-hub/fetch_demo_token.sh .env.example
 ```
 

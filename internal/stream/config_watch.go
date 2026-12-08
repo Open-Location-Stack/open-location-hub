@@ -151,6 +151,10 @@ func committedOffsets(ctx context.Context, options []kgo.Opt, topic string, time
 	if err != nil {
 		return nil, err
 	}
+	return topicCommittedOffsets(ctx, client, topic, metadata, timestamp)
+}
+
+func topicCommittedOffsets(ctx context.Context, client *kgo.Client, topic string, metadata kmsg.MetadataResponseTopic, timestamp int64) (map[int32]kgo.Offset, error) {
 	partitions := make([]kmsg.ListOffsetsRequestTopicPartition, 0, len(metadata.Partitions))
 	for _, partition := range metadata.Partitions {
 		partitions = append(partitions, kmsg.ListOffsetsRequestTopicPartition{
@@ -179,6 +183,11 @@ func committedOffsets(ctx context.Context, options []kgo.Opt, topic string, time
 	}
 	if len(offsets) == 0 || len(offsets) != len(partitions) {
 		return nil, fmt.Errorf("incomplete offset frontier for %q", topic)
+	}
+	for _, partition := range partitions {
+		if _, ok := offsets[partition.Partition]; !ok {
+			return nil, fmt.Errorf("missing offset for %q partition %d", topic, partition.Partition)
+		}
 	}
 	return offsets, nil
 }

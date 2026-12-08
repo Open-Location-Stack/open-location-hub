@@ -59,12 +59,12 @@ type runtimeDeps struct {
 	loadConfig           func() (config.Config, error)
 	newLogger            func(string) (*zap.Logger, func(), error)
 	openQueries          func(context.Context, string) (sqlcgen.Querier, runtimeCloser, error)
-	newMQTT              func(*zap.Logger, string, mqtt.HandlerConfig) (mqttRuntimeClient, error)
+	newMQTT              func(context.Context, *zap.Logger, string, mqtt.HandlerConfig) (mqttRuntimeClient, error)
 	newAuthenticator     func(context.Context, config.AuthConfig) (auth.Authenticator, error)
 	loadRegistry         func(string) (*auth.Registry, error)
 	resolveHubMetadata   func(context.Context, sqlcgen.Querier, config.Config) (hubmeta.Metadata, error)
 	newEventBus          func() *hub.EventBus
-	newService           func(*zap.Logger, sqlcgen.Querier, *hub.EventBus, hub.Config) (*hub.Service, error)
+	newService           func(context.Context, *zap.Logger, sqlcgen.Querier, *hub.EventBus, hub.Config) (*hub.Service, error)
 	eventPublisherHandle func(mqttRuntimeClient) func(context.Context, hub.Event) error
 	newRPCBridge         func(*zap.Logger, rpc.Publisher, rpc.Config) (rpcRuntimeBridge, error)
 	newHTTPServer        func(string, http.Handler) httpServer
@@ -88,7 +88,7 @@ var defaultRuntime = runtimeDeps{
 	loadRegistry:       auth.LoadRegistry,
 	resolveHubMetadata: hubmeta.Resolve,
 	newEventBus:        hub.NewEventBus,
-	newService:         hub.New,
+	newService:         hub.NewWithContext,
 	eventPublisherHandle: func(client mqttRuntimeClient) func(context.Context, hub.Event) error {
 		if concrete, ok := client.(*mqtt.Client); ok {
 			return mqtt.NewEventPublisher(concrete).Handle
@@ -107,8 +107,8 @@ var defaultRuntime = runtimeDeps{
 	},
 }
 
-func authlessNewMQTT(logger *zap.Logger, brokerURL string, handlers mqtt.HandlerConfig) (mqttRuntimeClient, error) {
-	return mqtt.NewClient(logger, brokerURL, handlers)
+func authlessNewMQTT(ctx context.Context, logger *zap.Logger, brokerURL string, handlers mqtt.HandlerConfig) (mqttRuntimeClient, error) {
+	return mqtt.NewClientWithContext(ctx, logger, brokerURL, handlers)
 }
 
 type runtimeCloserFunc func() error
@@ -161,13 +161,27 @@ func runWithRuntime(ctx context.Context, rt runtimeDeps) error {
 	}
 	configureProfiling(cfg)
 
+	logger, cleanupLogger, err := rt.newLogger(cfg.LogLevel)
+	if err != nil {
+		return fmt.Errorf("init logger: %w", err)
+	}
+	defer cleanupLogger()
+	return serveGateway(ctx, rt, cfg, logger)
+}
+
+func runGatewayAttempt(ctx context.Context, rt runtimeDeps, cfg config.Config, logger *zap.Logger, gateway *gatewayHandler) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	postgresStarted := time.Now()
 	queries, closeQueries, err := rt.openQueries(ctx, cfg.PostgresURL)
 	if err != nil {
 		return fmt.Errorf("postgres init failed: %w", err)
 	}
 	defer func() { _ = closeQueries.Close() }()
-	hubMeta, err := rt.resolveHubMetadata(ctx, queries, cfg)
+	metadataCtx, cancelMetadata := context.WithTimeout(ctx, 10*time.Second)
+	hubMeta, err := rt.resolveHubMetadata(metadataCtx, queries, cfg)
+	cancelMetadata()
 	if err != nil {
 		return fmt.Errorf("hub metadata init failed: %w", err)
 	}
@@ -178,16 +192,14 @@ func runWithRuntime(ctx context.Context, rt runtimeDeps) error {
 	}
 	observability.SetGlobal(telemetry)
 	defer observability.SetGlobal(nil)
-	defer func() { _ = telemetry.Shutdown(context.WithoutCancel(ctx)) }()
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		defer cancel()
+		_ = telemetry.Shutdown(shutdownCtx)
+	}()
 	ctx = observability.WithRuntime(ctx, telemetry)
 	telemetry.RecordDependencyEvent(ctx, "postgres", "init", "success")
 	telemetry.RecordProcessingDuration(ctx, "postgres_init", "postgres", time.Since(postgresStarted))
-
-	logger, cleanupLogger, err := rt.newLogger(cfg.LogLevel)
-	if err != nil {
-		return fmt.Errorf("init logger: %w", err)
-	}
-	defer cleanupLogger()
 
 	var appendObservations func(context.Context, []ingest.Observation) error
 	var delivery *stream.Delivery
@@ -210,7 +222,7 @@ func runWithRuntime(ctx context.Context, rt runtimeDeps) error {
 	}
 
 	mqttCtx, mqttSpan := telemetry.StartSpan(ctx, "runtime.mqtt.init")
-	mq, err := rt.newMQTT(logger, cfg.MQTTBrokerURL, mqtt.HandlerConfig{Workers: cfg.MQTTHandlerWorkers, Buffer: cfg.MQTTHandlerBuffer})
+	mq, err := rt.newMQTT(ctx, logger, cfg.MQTTBrokerURL, mqtt.HandlerConfig{Workers: cfg.MQTTHandlerWorkers, Buffer: cfg.MQTTHandlerBuffer})
 	if err != nil {
 		mqttSpan.RecordError(err)
 		telemetry.RecordDependencyEvent(mqttCtx, "mqtt", "init", "failure")
@@ -240,7 +252,8 @@ func runWithRuntime(ctx context.Context, rt runtimeDeps) error {
 	}
 
 	eventBus := rt.newEventBus()
-	service, err := rt.newService(logger, queries, eventBus, hub.Config{
+	serviceCtx, cancelService := context.WithTimeout(ctx, 10*time.Second)
+	service, err := rt.newService(serviceCtx, logger, queries, eventBus, hub.Config{
 		HubID:                                 hubMeta.HubID,
 		AppendObservations:                    appendObservations,
 		LocationTTL:                           cfg.StateLocationTTL,
@@ -263,10 +276,10 @@ func runWithRuntime(ctx context.Context, rt runtimeDeps) error {
 		ProximityResolutionFallbackRadius:     cfg.ProximityResolutionFallbackRadius,
 		ProximityResolutionStaleStateTTL:      cfg.ProximityResolutionStaleStateTTL,
 	})
+	cancelService()
 	if err != nil {
 		return fmt.Errorf("service init failed: %w", err)
 	}
-	service.Start(ctx)
 	var cleanupMQTTPublisher func()
 	if eventBus != nil {
 		workers := max(1, cfg.MQTTPublishWorkers)
@@ -278,7 +291,10 @@ func runWithRuntime(ctx context.Context, rt runtimeDeps) error {
 		}
 	}
 	if cleanupMQTTPublisher != nil {
-		defer cleanupMQTTPublisher()
+		defer func() {
+			cancel()
+			cleanupMQTTPublisher()
+		}()
 	}
 	rpcCtx, rpcSpan := telemetry.StartSpan(ctx, "runtime.rpc.init")
 	rpcBridge, err := rt.newRPCBridge(logger, mq, rpc.Config{
@@ -348,10 +364,6 @@ func runWithRuntime(ctx context.Context, rt runtimeDeps) error {
 	r.Use(observability.RequestLogger(logger))
 	r.Use(auth.Middleware(authenticator, cfg.Auth, registry, r))
 
-	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
 	r.Get("/debug/runtime/drops", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(service.RuntimeStatsSnapshot()); err != nil {
@@ -388,41 +400,14 @@ func runWithRuntime(ctx context.Context, rt runtimeDeps) error {
 	)
 	r.Get("/v2/ws/socket", wsHub.Handle)
 
-	srv := rt.newHTTPServer(cfg.HTTPListenAddr, r)
-
-	serverErrCh := make(chan error, 1)
-	deliveryErrCh := make(chan error, 1)
+	service.Start(ctx)
+	gateway.routes.Store(&gatewayRoutes{handler: r, ctx: ctx})
+	defer gateway.routes.Store(nil)
 	if delivery != nil {
-		go func() { deliveryErrCh <- delivery.Run(ctx, service) }()
+		runGatewayDelivery(ctx, logger, gateway, delivery, service)
+	} else {
+		<-ctx.Done()
 	}
-	serverDone := make(chan struct{})
-	go func() {
-		defer close(serverDone)
-		logger.Info("http server starting", observability.String("addr", cfg.HTTPListenAddr))
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serverErrCh <- err
-		}
-	}()
-
-	var deliveryErr error
-	select {
-	case err := <-serverErrCh:
-		return fmt.Errorf("http server failed: %w", err)
-	case deliveryErr = <-deliveryErrCh:
-	case <-ctx.Done():
-		logger.Info("shutdown requested", observability.Error(ctx.Err()))
-	}
-
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutdown failed: %w", err)
-	}
-	if deliveryErr != nil {
-		return fmt.Errorf("stream delivery stopped: %w", deliveryErr)
-	}
-	<-serverDone
-
 	return nil
 }
 

@@ -204,6 +204,8 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Unlock()
 
+	stop := context.AfterFunc(r.Context(), c.close)
+	defer stop()
 	go c.writeLoop()
 	c.readLoop()
 }
