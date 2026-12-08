@@ -128,7 +128,7 @@ func (s *Service) ListProviderTrackables(ctx context.Context, id gen.ProviderId)
 	if _, err := s.GetProvider(ctx, id); err != nil {
 		return nil, err
 	}
-	if cache := s.metadataCache(); cache != nil {
+	if cache := s.metadataCache(); cache != nil && !trackableWorkspace(ctx).Valid {
 		out := cache.TrackablesByProviderID(id)
 		if out == nil {
 			out = []gen.Trackable{}

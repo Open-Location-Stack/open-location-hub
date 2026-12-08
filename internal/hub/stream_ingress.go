@@ -29,11 +29,12 @@ func ingressProviderForbidden() *HTTPError {
 
 func (s *Service) validateExplicitTracks(ctx context.Context, locations []gen.Location) error {
 	policy := s.cfg.ExplicitTrackableProviders
-	if len(policy) == 0 {
+	boundProvider := boundIngressProvider(ctx)
+	if len(policy) == 0 && boundProvider == "" {
 		return nil
 	}
 	for _, location := range locations {
-		if !policy.Requires(location.ProviderId) {
+		if boundProvider == "" && !policy.Requires(location.ProviderId) {
 			continue
 		}
 		if location.ProviderId != strings.TrimSpace(location.ProviderId) {

@@ -66,6 +66,7 @@ func TestWorkspaceScopeChecksWholeRESTAndWebSocketIngestBatch(t *testing.T) {
 
 			own := testLocation(t)
 			own.Crs = stringPtr("EPSG:4326")
+			own.Trackables = &gen.StringIdList{ingressScopeAssetID}
 			foreign := own
 			foreign.ProviderId = "provider-b"
 			for _, publication := range []struct {
@@ -107,6 +108,7 @@ func TestWorkspaceScopeChecksWholeRESTAndWebSocketIngestBatch(t *testing.T) {
 				t.Fatalf("path provider was not stored: %+v", observed)
 			}
 			foreign.ProviderId = "provider-c"
+			foreign.Trackables = nil
 			putIngress(t, router, "/v2/providers/locations", operatorToken, []gen.Location{foreign}, http.StatusNoContent)
 		})
 	}
@@ -179,6 +181,15 @@ func ingressScopeAuth(t *testing.T) (config.AuthConfig, auth.Authenticator, *aut
 }
 
 type emptyIngressMetadata struct{ sqlcgen.Querier }
+
+const ingressScopeAssetID = "00000000-0000-4000-8000-000000000311"
+
+func (emptyIngressMetadata) GetWorkspaceTrackable(_ context.Context, arg sqlcgen.GetWorkspaceTrackableParams) (sqlcgen.Trackable, error) {
+	if arg.ID.String() != ingressScopeAssetID || arg.WorkspaceID.String != "provider-a" {
+		panic("unexpected workspace trackable lookup")
+	}
+	return sqlcgen.Trackable{Payload: []byte(`{"id":"` + ingressScopeAssetID + `","type":"virtual","location_providers":["provider-a"]}`)}, nil
+}
 
 func (emptyIngressMetadata) ListZones(context.Context) ([]sqlcgen.Zone, error) { return nil, nil }
 func (emptyIngressMetadata) ListProviders(context.Context) ([]sqlcgen.Provider, error) {

@@ -56,7 +56,11 @@ func (s *Service) ListProviderFencesQuery(ctx context.Context, id gen.ProviderId
 			}
 		}
 	} else {
-		for _, id := range s.processingState().ListInsideFences(providerMembershipKey(id)) {
+		memberships := s.processingState().ListInsideFences(providerMembershipKey(id))
+		if workspace := trackableWorkspace(ctx); workspace.Valid {
+			return s.workspaceMembershipFences(ctx, workspace, memberships)
+		}
+		for _, id := range memberships {
 			if fence, ok := s.fenceByID(ctx, id); ok {
 				out = append(out, fence)
 			}
@@ -70,11 +74,15 @@ func (s *Service) ListFenceLocationsQuery(ctx context.Context, id gen.FenceId, s
 	if err != nil {
 		return nil, err
 	}
+	workspace := trackableWorkspace(ctx)
 	if !spatial {
-		return s.processingState().providerLocationsInFence(id.String()), nil
+		return s.processingState().providerLocationsInFence(id.String(), workspace.String), nil
 	}
 	out := make([]gen.Location, 0)
 	for _, location := range s.processingState().ListLatestLocations() {
+		if workspace.Valid && location.ProviderId != workspace.String {
+			continue
+		}
 		if s.fenceIntersectsLocation(ctx, fence, location, 0) {
 			out = append(out, location)
 		}
@@ -101,7 +109,7 @@ func (s *Service) ListFenceProvidersQuery(ctx context.Context, id gen.FenceId, s
 	return out, nil
 }
 
-func (s *ProcessingState) providerLocationsInFence(id string) []gen.Location {
+func (s *ProcessingState) providerLocationsInFence(id, provider string) []gen.Location {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]gen.Location, 0)
@@ -111,6 +119,9 @@ func (s *ProcessingState) providerLocationsInFence(id string) []gen.Location {
 		}
 		membership, ok := fences[id]
 		if !ok {
+			continue
+		}
+		if provider != "" && membership.location.ProviderId != provider {
 			continue
 		}
 		if !membership.expiresAt.IsZero() && !membership.expiresAt.After(s.nowUTC()) {

@@ -64,11 +64,19 @@ workspace, provider, and operator scope independently of routing claims and
 request bodies. Resource operations, storage, Kafka processing, and
 live subscriptions still require separate scope enforcement for a shared Hub.
 
-A workspace-bound caller can submit location and proximity observations only
-for its bound provider. The Hub checks every effective provider ID before
-looking up metadata or accepting any observation. REST single-provider writes
-use the path ID, which replaces the ID in the body. An out-of-scope provider
-rejects the entire write with HTTP 403 or WebSocket error `10004`.
+A workspace-bound caller submits locations for its bound provider and names
+one owned trackable assigned to that provider per observation. Proximity
+payloads lack a trackable ID and receive HTTP 400. The Hub checks every
+effective provider ID before looking up metadata or accepting any observation.
+REST single-provider writes use the path ID, which replaces the ID in the
+body. An out-of-scope provider rejects the entire write with HTTP 403 or
+WebSocket error `10004`.
+
+A workspace-bound caller creates trackables under that workspace and can
+query, edit, or delete its own trackables. Lists, summaries, and derived motion
+reads use that same owner. Trackable assignments can contain only the
+workspace's provider. Legacy unowned trackables need explicit ownership
+assignment before a scoped caller can access them.
 
 ## Authorization Model
 

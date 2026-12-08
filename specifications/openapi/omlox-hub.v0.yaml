@@ -254,7 +254,7 @@ paths:
       tags: [trackables]
       operationId: deleteTrackables
       summary: Delete all trackables
-      description: Removes all trackables known to the hub.
+      description: Removes the trackables the caller can access. A workspace caller affects only trackables owned by that workspace.
       responses:
         '204':
           description: Deleted
@@ -266,7 +266,7 @@ paths:
       tags: [trackables]
       operationId: createTrackable
       summary: Create a trackable
-      description: Creates a trackable definition used by locating and fence processing.
+      description: Creates a trackable definition used by locating and fence processing. The Hub assigns workspace ownership from the trusted caller binding and restricts provider assignments to that workspace.
       requestBody:
         required: true
         content:
@@ -313,7 +313,7 @@ paths:
       tags: [trackables]
       operationId: getTrackableMotions
       summary: List trackable motions
-      description: Returns all active trackable motions held in transient state.
+      description: Returns active trackable motions the caller can access. Workspace callers receive only motions for their trackables from their bound provider.
       responses:
         '200':
           description: Active trackable motions
@@ -340,7 +340,7 @@ paths:
       tags: [trackables]
       operationId: getTrackable
       summary: Get a trackable
-      description: Returns a single trackable by UUID.
+      description: Returns a single accessible trackable by UUID.
       responses:
         '200':
           description: Trackable
@@ -358,7 +358,7 @@ paths:
       tags: [trackables]
       operationId: updateTrackable
       summary: Update a trackable
-      description: Replaces the stored trackable document for the supplied UUID.
+      description: Replaces the accessible trackable document for the supplied UUID. A workspace caller can assign only its bound provider.
       requestBody:
         required: true
         content:
@@ -387,7 +387,7 @@ paths:
       tags: [trackables]
       operationId: deleteTrackable
       summary: Delete a trackable
-      description: Removes a trackable definition from the hub.
+      description: Removes an accessible trackable definition from the hub.
       responses:
         '204':
           description: Deleted
@@ -711,7 +711,7 @@ paths:
       tags: [providers]
       operationId: putProviderLocation
       summary: Update provider location
-      description: Processes a single location update. The path provider identifier overrides the body identifier and must match the provider of a workspace-bound caller. A provider with explicit trackable addressing enabled requires exactly one assigned trackable in the observation.
+      description: Processes a single location update. The path provider identifier overrides the body identifier. Workspace-bound callers use their bound provider and include exactly one owned, assigned trackable. Providers configured for explicit trackable addressing also require exactly one assigned trackable.
       requestBody:
         required: true
         content:
@@ -820,7 +820,7 @@ paths:
       tags: [providers]
       operationId: putProviderProximity
       summary: Update provider proximity
-      description: Processes a single proximity update. The path provider identifier overrides the body identifier and must match the provider of a workspace-bound caller. Providers with explicit trackable addressing enabled reject proximity updates because this payload carries no trackable ID.
+      description: Processes a single proximity update. The path provider identifier overrides the body identifier. The Hub rejects proximity observations from workspace-bound callers or for providers configured for explicit trackable addressing because this payload carries no trackable ID.
       requestBody:
         required: true
         content:
@@ -869,7 +869,7 @@ paths:
       tags: [providers]
       operationId: putProviderLocations
       summary: Replace provider locations
-      description: Processes a batch of provider location updates. A provider with explicit trackable addressing enabled requires exactly one assigned trackable per observation. The Hub rejects the whole batch if any observation violates that policy or any provider identifier falls outside the caller's workspace binding.
+      description: Processes a batch of provider location updates. Each workspace-bound location must use the bound provider and name one owned, assigned trackable. The Hub rejects the whole batch if any observation violates that scope or explicit trackable addressing policy.
       requestBody:
         required: true
         content:
@@ -906,7 +906,7 @@ paths:
       tags: [providers]
       operationId: putProviderProximities
       summary: Replace provider proximities
-      description: Processes a batch of proximity updates. The Hub rejects the whole batch if any provider identifier falls outside the caller's workspace binding or if any provider in it has explicit trackable addressing enabled.
+      description: Processes a batch of proximity updates. The Hub rejects the batch when the caller has a workspace binding or any provider in the batch has explicit trackable addressing enabled.
       requestBody:
         required: true
         content:

@@ -57,6 +57,9 @@ func (s *Service) ReprocessTrackable(ctx context.Context, id gen.TrackableId) er
 	}
 	state := s.processingState()
 	candidates := state.seedTrackableCandidates(trackable, s.cfg.ExplicitTrackableProviders)
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		candidates = slices.DeleteFunc(candidates, func(candidate expiringLocation) bool { return candidate.value.ProviderId != workspace.String })
+	}
 	return s.applyTrackableSelection(ctx, id.String(), trackable, candidates, true)
 }
 

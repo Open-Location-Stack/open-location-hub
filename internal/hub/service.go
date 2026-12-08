@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -733,12 +734,19 @@ func (s *Service) ListProviderFences(ctx context.Context, id string) ([]gen.Fenc
 	return s.ListProviderFencesQuery(ctx, id, false)
 }
 
-// ListTrackables returns all trackables known to the hub.
+// ListTrackables returns the trackables the caller can access.
 func (s *Service) ListTrackables(ctx context.Context) ([]gen.Trackable, error) {
-	if cache := s.metadataCache(); cache != nil {
+	workspace := trackableWorkspace(ctx)
+	if cache := s.metadataCache(); cache != nil && !workspace.Valid {
 		return cache.ListTrackables(), nil
 	}
-	items, err := s.queries.ListTrackables(ctx)
+	var items []sqlcgen.Trackable
+	var err error
+	if workspace.Valid {
+		items, err = s.queries.ListWorkspaceTrackables(ctx, workspace)
+	} else {
+		items, err = s.queries.ListTrackables(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -755,15 +763,20 @@ func (s *Service) ListTrackables(ctx context.Context) ([]gen.Trackable, error) {
 
 // CreateTrackable validates and stores a new trackable.
 func (s *Service) CreateTrackable(ctx context.Context, body gen.TrackableWrite) (gen.Trackable, error) {
+	workspace := trackableWorkspace(ctx)
+	if err := validateWorkspaceTrackableProviders(workspace, body.LocationProviders); err != nil {
+		return gen.Trackable{}, err
+	}
 	trackable, payload, err := normalizeTrackable(body, uuid.Nil)
 	if err != nil {
 		return gen.Trackable{}, err
 	}
 	row, err := s.queries.CreateTrackable(ctx, sqlcgen.CreateTrackableParams{
-		ID:      uuidParam(trackable.Id),
-		Type:    string(trackable.Type),
-		Name:    textParam(trackable.Name),
-		Payload: payload,
+		ID:          uuidParam(trackable.Id),
+		Type:        string(trackable.Type),
+		Name:        textParam(trackable.Name),
+		Payload:     payload,
+		WorkspaceID: workspace,
 	})
 	if err != nil {
 		return gen.Trackable{}, translateDBError(err)
@@ -785,6 +798,13 @@ func (s *Service) CreateTrackable(ctx context.Context, body gen.TrackableWrite) 
 
 // GetTrackable returns a trackable by identifier.
 func (s *Service) GetTrackable(ctx context.Context, id openapi_types.UUID) (gen.Trackable, error) {
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		row, err := s.queries.GetWorkspaceTrackable(ctx, sqlcgen.GetWorkspaceTrackableParams{ID: uuidParam(id), WorkspaceID: workspace})
+		if err != nil {
+			return gen.Trackable{}, translateDBError(err)
+		}
+		return decodePayload[gen.Trackable](row.Payload)
+	}
 	if cache := s.metadataCache(); cache != nil {
 		if item, ok := cache.TrackableByID(id.String()); ok {
 			return item, nil
@@ -800,16 +820,24 @@ func (s *Service) GetTrackable(ctx context.Context, id openapi_types.UUID) (gen.
 
 // UpdateTrackable validates and replaces an existing trackable.
 func (s *Service) UpdateTrackable(ctx context.Context, id openapi_types.UUID, body gen.TrackableWrite) (gen.Trackable, error) {
+	workspace := trackableWorkspace(ctx)
+	if err := validateWorkspaceTrackableProviders(workspace, body.LocationProviders); err != nil {
+		return gen.Trackable{}, err
+	}
 	trackable, payload, err := normalizeTrackable(body, uuid.UUID(id))
 	if err != nil {
 		return gen.Trackable{}, err
 	}
-	row, err := s.queries.UpdateTrackable(ctx, sqlcgen.UpdateTrackableParams{
-		ID:      uuidParam(id),
-		Type:    string(trackable.Type),
-		Name:    textParam(trackable.Name),
-		Payload: payload,
-	})
+	var row sqlcgen.Trackable
+	if workspace.Valid {
+		row, err = s.queries.UpdateWorkspaceTrackable(ctx, sqlcgen.UpdateWorkspaceTrackableParams{
+			ID: uuidParam(id), Type: string(trackable.Type), Name: textParam(trackable.Name), Payload: payload, WorkspaceID: workspace,
+		})
+	} else {
+		row, err = s.queries.UpdateTrackable(ctx, sqlcgen.UpdateTrackableParams{
+			ID: uuidParam(id), Type: string(trackable.Type), Name: textParam(trackable.Name), Payload: payload,
+		})
+	}
 	if err != nil {
 		return gen.Trackable{}, translateDBError(err)
 	}
@@ -830,7 +858,13 @@ func (s *Service) UpdateTrackable(ctx context.Context, id openapi_types.UUID, bo
 
 // DeleteTrackable removes a trackable by identifier.
 func (s *Service) DeleteTrackable(ctx context.Context, id openapi_types.UUID) error {
-	rows, err := s.queries.DeleteTrackable(ctx, uuidParam(id))
+	var rows int64
+	var err error
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		rows, err = s.queries.DeleteWorkspaceTrackable(ctx, sqlcgen.DeleteWorkspaceTrackableParams{ID: uuidParam(id), WorkspaceID: workspace})
+	} else {
+		rows, err = s.queries.DeleteTrackable(ctx, uuidParam(id))
+	}
 	if err != nil {
 		return translateDBError(err)
 	}
@@ -859,7 +893,7 @@ func (s *Service) GetTrackableLocation(ctx context.Context, id openapi_types.UUI
 		return gen.Location{}, err
 	}
 	location, ok := s.processingState().GetTrackableLocation(latestTrackableLocationKey(id.String()))
-	if !ok {
+	if workspace := trackableWorkspace(ctx); !ok || (workspace.Valid && location.ProviderId != workspace.String) {
 		return gen.Location{}, notFound("trackable location not found")
 	}
 	return location, nil
@@ -872,6 +906,9 @@ func (s *Service) ListTrackableLocations(ctx context.Context, id openapi_types.U
 		return nil, err
 	}
 	filtered := s.processingState().listTrackableLocationCandidates(trackable, s.cfg.ExplicitTrackableProviders)
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		filtered = slices.DeleteFunc(filtered, func(location gen.Location) bool { return location.ProviderId != workspace.String })
+	}
 	sort.Slice(filtered, func(i, j int) bool {
 		return locationTime(filtered[i]).After(locationTime(filtered[j]))
 	})
@@ -884,15 +921,30 @@ func (s *Service) GetTrackableMotion(ctx context.Context, id openapi_types.UUID)
 		return gen.TrackableMotion{}, err
 	}
 	motion, ok := s.processingState().GetMotion(id.String())
-	if !ok {
+	if workspace := trackableWorkspace(ctx); !ok || (workspace.Valid && motion.Location.ProviderId != workspace.String) {
 		return gen.TrackableMotion{}, notFound("trackable motion not found")
 	}
 	return motion, nil
 }
 
-// ListTrackableMotions returns all active trackable motions held in memory.
-func (s *Service) ListTrackableMotions(_ context.Context) ([]gen.TrackableMotion, error) {
-	motions := s.processingState().ListActiveMotions()
+// ListTrackableMotions returns the active trackable motions the caller can access.
+func (s *Service) ListTrackableMotions(ctx context.Context) ([]gen.TrackableMotion, error) {
+	var motions []gen.TrackableMotion
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		rows, err := s.queries.ListWorkspaceTrackables(ctx, workspace)
+		if err != nil {
+			return nil, err
+		}
+		motions = make([]gen.TrackableMotion, 0, len(rows))
+		state := s.processingState()
+		for _, row := range rows {
+			if motion, ok := state.GetMotion(row.ID.String()); ok && motion.Location.ProviderId == workspace.String {
+				motions = append(motions, motion)
+			}
+		}
+	} else {
+		motions = s.processingState().ListActiveMotions()
+	}
 	sort.Slice(motions, func(i, j int) bool {
 		return locationTime(motions[i].Location).After(locationTime(motions[j].Location))
 	})
@@ -905,6 +957,9 @@ func (s *Service) ListTrackableFences(ctx context.Context, id openapi_types.UUID
 		return nil, err
 	}
 	activeFenceIDs := s.processingState().ListInsideFences(id.String())
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		return s.workspaceMembershipFences(ctx, workspace, activeFenceIDs)
+	}
 	fences := make([]gen.Fence, 0, len(activeFenceIDs))
 	for _, fenceID := range activeFenceIDs {
 		fence, ok := s.fenceByID(ctx, fenceID)
@@ -922,7 +977,11 @@ func (s *Service) ListTrackableProviders(ctx context.Context, id openapi_types.U
 		return nil, err
 	}
 	providers := make([]gen.LocationProvider, 0, len(stringSliceValue(trackable.LocationProviders)))
+	workspace := trackableWorkspace(ctx)
 	for _, providerID := range stringSliceValue(trackable.LocationProviders) {
+		if workspace.Valid && providerID != workspace.String {
+			continue
+		}
 		provider, ok := s.providerByID(ctx, providerID)
 		if ok {
 			providers = append(providers, provider)
@@ -1175,6 +1234,9 @@ func (s *Service) ProcessProximities(ctx context.Context, proximities []gen.Prox
 			if proximity.ProviderId != providerID {
 				return ingressProviderForbidden()
 			}
+		}
+		if len(proximities) != 0 {
+			return badRequest("workspace providers require an explicit trackable and cannot accept proximity observations")
 		}
 	}
 	if len(s.cfg.ExplicitTrackableProviders) != 0 {

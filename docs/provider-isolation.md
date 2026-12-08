@@ -48,9 +48,11 @@ projection restore, force refresh and independent post-restart movement.
 When `AUTH_SCOPE_BINDINGS_FILE` is configured, a workspace-bound caller's REST
 or WebSocket location and proximity batch must use exactly its bound provider
 ID on every observation. The Hub rejects out-of-scope batches before metadata
-lookup, event publication, or Kafka append. This check covers the observation's
-provider. Zone and trackable ownership, metadata operations, and live delivery
-have their own shared-hosting requirements.
+lookup, event publication, or Kafka append. Each workspace-bound location
+explicitly names one trackable the workspace owns and has assigned to that
+provider. A workspace-bound proximity request fails because the payload has
+no trackable ID. Zone ownership and live delivery have their own
+shared-hosting requirements.
 
 ## Required for shared hosting
 
