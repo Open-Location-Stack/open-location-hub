@@ -33,6 +33,12 @@ The hub maintains a single method registry containing:
 - hub-owned methods implemented locally
 - externally announced MQTT handlers discovered from retained availability topics
 
+On a Hub with trusted workspace bindings, workspace callers see only the local
+`com.omlox.ping` and `com.omlox.identify` diagnostics, subject to RPC role
+permissions. The Hub runs these calls directly. A request to an external
+handler or a device-command method receives a JSON-RPC `-32000` error.
+Installation operators retain the full registry and dispatch permissions.
+
 Dispatch rules:
 - if `_handler_id` targets the hub handler id, dispatch locally
 - if `_handler_id` targets an external handler id, dispatch only to that MQTT handler

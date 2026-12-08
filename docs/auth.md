@@ -181,6 +181,11 @@ dedicated `rpc` section per role:
 This means a role can be allowed to reach the RPC endpoint path but still be
 blocked from invoking a specific method.
 
+A caller with a trusted workspace binding can discover and invoke the Hub's
+local `com.omlox.ping` and `com.omlox.identify` diagnostics when its RPC role
+allows them. MQTT-discovered handlers and `com.omlox.core.xcmd` require an
+installation operator binding on a shared Hub. The same role rules still apply.
+
 WebSocket policy entries are evaluated separately from REST route permissions. They use a dedicated `websocket` section per role:
 
 - `subscribe` lists topic names or wildcard patterns the role may subscribe to

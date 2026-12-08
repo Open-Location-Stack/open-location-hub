@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/formation-res/open-location-hub/internal/mqtt"
 	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -264,6 +265,60 @@ func TestDexProviderIsolation(t *testing.T) {
 		}
 		if !seenOwn {
 			t.Fatal("same-workspace operator deletion was not delivered")
+		}
+	})
+	t.Run("workspace_rpc_cannot_discover_or_dispatch_to_broker_handlers", func(t *testing.T) {
+		const method = "com.omlox.ping"
+		const device = "audit-external-handler"
+		broadcast := mqtt.TopicRPCRequest(method)
+		targeted := mqtt.TopicRPCRequestHandler(method, device)
+		subscriber, messages := mqttSubscriber(t, suite.brokerURL, broadcast, targeted)
+		defer subscriber.Disconnect(250)
+		publisher := mqttPublisher(t, suite.brokerURL)
+		defer publisher.Disconnect(250)
+		announcement := []byte(`{"id":"audit-external-handler","method_name":"com.omlox.ping"}`)
+		published := publisher.Publish(mqtt.TopicRPCAvailable(method), 1, true, announcement)
+		if !published.WaitTimeout(3 * time.Second) {
+			t.Fatal("external handler announcement timed out")
+		}
+		if err := published.Error(); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(3 * time.Second); ; {
+			status, body := a.call(t, http.MethodGet, "/v2/rpc/available", suite.adminToken, nil)
+			if status == http.StatusOK && bytes.Contains(body, []byte(device)) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("operator did not see the broker handler: %d %s", status, body)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		status, body := a.call(t, http.MethodGet, "/v2/rpc/available", suite.readerToken, nil)
+		if status != http.StatusOK || !bytes.Contains(body, []byte(method)) || bytes.Contains(body, []byte(device)) || bytes.Contains(body, []byte("com.omlox.core.xcmd")) {
+			t.Fatalf("workspace RPC discovery was not limited to local diagnostics: %d %s", status, body)
+		}
+		status, body = a.call(t, http.MethodPut, "/v2/rpc", suite.readerToken, map[string]any{"jsonrpc": "2.0", "id": "local", "method": method})
+		if status != http.StatusOK || !bytes.Contains(body, []byte(`"pong"`)) {
+			t.Fatalf("workspace local ping failed: %d %s", status, body)
+		}
+		callDevice := map[string]any{"jsonrpc": "2.0", "method": method, "params": map[string]any{"_handler_id": device}}
+		status, body = a.call(t, http.MethodPut, "/v2/rpc", suite.readerToken, callDevice)
+		if status != http.StatusOK || !bytes.Contains(body, []byte(`"code":-32000`)) {
+			t.Fatalf("workspace external dispatch did not receive a no-handler error: %d %s", status, body)
+		}
+		select {
+		case <-messages[broadcast]:
+			t.Fatal("workspace local ping was forwarded to MQTT")
+		case <-messages[targeted]:
+			t.Fatal("workspace call was forwarded to the external handler")
+		case <-time.After(500 * time.Millisecond):
+		}
+		a.status(t, http.MethodPut, "/v2/rpc", suite.adminToken, callDevice, http.StatusNoContent)
+		select {
+		case <-messages[targeted]:
+		case <-time.After(3 * time.Second):
+			t.Fatal("operator notification did not reach the external handler")
 		}
 	})
 	t.Run("spatial_processing_does_not_use_foreign_fences", func(t *testing.T) {

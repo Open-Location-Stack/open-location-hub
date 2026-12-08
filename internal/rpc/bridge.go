@@ -31,6 +31,8 @@ const (
 	errCodeNoSuccess      = -32002
 	errCodeMalformed      = -32003
 	errCodeUnsupported    = -32050
+	pingMethod            = "com.omlox.ping"
+	identifyMethod        = "com.omlox.identify"
 )
 
 // Publisher defines the MQTT operations required by the RPC bridge.
@@ -172,6 +174,12 @@ func (b *Bridge) AvailableMethods(ctx context.Context) (gen.RpcAvailableMethods,
 	if err := b.authorizeDiscover(ctx); err != nil {
 		return nil, err
 	}
+	if workspaceCaller(ctx) {
+		return gen.RpcAvailableMethods{
+			pingMethod:     {HandlerId: []string{b.cfg.HandlerID}},
+			identifyMethod: {HandlerId: []string{b.cfg.HandlerID}},
+		}, nil
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	out := make(gen.RpcAvailableMethods, len(b.available))
@@ -209,6 +217,19 @@ func (b *Bridge) Invoke(ctx context.Context, request gen.JsonRpcRequest) (json.R
 
 	params := request.Params
 	notifyOnly := request.Id == nil && (params == nil || params.UnderscoreCallerId == nil)
+	if workspaceCaller(ctx) {
+		if !b.workspaceDiagnostic(request) {
+			outcome = "no_handler"
+			return errorResponse(request.Id, errCodeUnknownHandler, "no handler available for method", nil), false, nil
+		}
+		// A local diagnostic never registers a response on the shared MQTT bridge.
+		response, err := b.invokeLocal(ctx, request)
+		if err != nil {
+			outcome = "failure"
+			return errorResponse(request.Id, errCodeInternal, err.Error(), nil), false, nil
+		}
+		return response, notifyOnly, nil
+	}
 	targetLocal, targetExternal, rawErr := b.dispatchTargets(request)
 	if rawErr != nil {
 		outcome = "invalid"
@@ -314,7 +335,7 @@ func (b *Bridge) publishAnnouncements(ctx context.Context) {
 }
 
 func (b *Bridge) registerBuiltins() {
-	b.methods["com.omlox.ping"] = methodHandlerFunc(func(ctx context.Context, request gen.JsonRpcRequest) (map[string]any, error) {
+	b.methods[pingMethod] = methodHandlerFunc(func(ctx context.Context, request gen.JsonRpcRequest) (map[string]any, error) {
 		return map[string]any{
 			"handler_id": b.cfg.HandlerID,
 			"message":    "pong",
@@ -322,12 +343,17 @@ func (b *Bridge) registerBuiltins() {
 			"timestamp":  time.Now().UTC().Format(time.RFC3339Nano),
 		}, nil
 	})
-	b.methods["com.omlox.identify"] = methodHandlerFunc(func(ctx context.Context, request gen.JsonRpcRequest) (map[string]any, error) {
+	b.methods[identifyMethod] = methodHandlerFunc(func(ctx context.Context, request gen.JsonRpcRequest) (map[string]any, error) {
 		methods := make([]string, 0, len(b.methods))
 		for method := range b.methods {
 			methods = append(methods, method)
 		}
 		slices.Sort(methods)
+		mqttBridge := b.mqtt != nil
+		if workspaceCaller(ctx) {
+			methods = []string{identifyMethod, pingMethod}
+			mqttBridge = false
+		}
 		buildVersion := "dev"
 		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 			buildVersion = info.Main.Version
@@ -341,7 +367,7 @@ func (b *Bridge) registerBuiltins() {
 			"methods":    methods,
 			"modes": map[string]any{
 				"local_handlers": true,
-				"mqtt_bridge":    b.mqtt != nil,
+				"mqtt_bridge":    mqttBridge,
 			},
 			"request_method": request.Method,
 		}, nil
@@ -411,6 +437,26 @@ func (b *Bridge) authorizeInvoke(ctx context.Context, method string) error {
 	}
 	principal, _ := auth.PrincipalFromContext(ctx)
 	return b.cfg.Authorizer.AuthorizeRPCInvoke(principal, method)
+}
+
+func workspaceCaller(ctx context.Context) bool {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok {
+		return false
+	}
+	scope, _ := principal.Scope()
+	return scope.WorkspaceID() != ""
+}
+
+func (b *Bridge) workspaceDiagnostic(request gen.JsonRpcRequest) bool {
+	if request.Method != pingMethod && request.Method != identifyMethod {
+		return false
+	}
+	if request.Params == nil || request.Params.UnderscoreHandlerId == nil {
+		return true
+	}
+	handler := strings.TrimSpace(*request.Params.UnderscoreHandlerId)
+	return handler == "" || handler == b.cfg.HandlerID
 }
 
 func (b *Bridge) validateRequest(request gen.JsonRpcRequest) (json.RawMessage, bool) {

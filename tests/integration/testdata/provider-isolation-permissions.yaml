@@ -3,6 +3,9 @@
 # decide which workspace data each caller can read or change.
 admin@example.com:
   /v2/*: [CREATE_ANY, READ_ANY, UPDATE_ANY, DELETE_ANY]
+  rpc:
+    discover: true
+    invoke: {"*": true}
   websocket:
     subscribe: {"*": true}
     publish: {location_updates: true, proximity_updates: true}
@@ -16,6 +19,11 @@ reader@example.com: &workspace_capabilities
   /v2/trackables/*: [READ_ANY, UPDATE_ANY]
   /v2/fences: [CREATE_ANY, READ_ANY]
   /v2/fences/*: [READ_ANY, UPDATE_ANY]
+  /v2/rpc: [UPDATE_ANY]
+  /v2/rpc/available: [READ_ANY]
+  rpc:
+    discover: true
+    invoke: {"*": true}
   websocket:
     subscribe: {"*": true}
     publish: {location_updates: true, proximity_updates: true}
