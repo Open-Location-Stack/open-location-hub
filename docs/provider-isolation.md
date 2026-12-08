@@ -91,8 +91,10 @@ source zones before projection and queueing. Foreign resource filters and
 unresolved ownership fail closed. Workspace clients receive verified metadata
 creates and updates, and deletes when the Hub captured the deleted row's owner
 in the delete statement. Deletes found by cache reconciliation carry no such
-owner. Workspace collision subscriptions require a verified mapping for every
-participant.
+owner. Workspace collision subscriptions require a matching Kafka decision
+stamp, current ownership of both participants and the provider, and ownership
+of explicitly filtered objects or projection zones. Unscoped subscriptions can
+still receive legacy collision events.
 
 ## Required for shared hosting
 
@@ -114,10 +116,10 @@ gate remains open until the isolation scenarios pass.
 ## Signed workspace acceptance
 
 The audit with two signed Dex workspace bindings and owned PostgreSQL rows
-passed all 25 scenarios, including nine collection endpoint checks and
+passed all 26 scenarios, including nine collection endpoint checks and
 the live WebSocket checks for provider filters and location, motion, fence,
-and metadata updates. The operator view confirmed that an observation reached
-its own fence without creating membership in the other workspace's overlapping
-fence. The broad role grants in this fixture let requests reach workspace
-checks. A lookup for a foreign UUID can return HTTP 404 without disclosing
-whether the resource exists.
+and metadata updates and deletes. The operator view confirmed that an
+observation reached its own fence without creating membership in the other
+workspace's overlapping fence. The broad role grants in this fixture let
+requests reach workspace checks. A lookup for a foreign UUID can return HTTP
+404 without disclosing whether the resource exists.

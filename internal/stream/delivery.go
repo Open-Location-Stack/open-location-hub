@@ -353,26 +353,7 @@ func (d *Delivery) deliver(ctx context.Context, service *hub.Service, stage stri
 		}
 		return service.ApplyStreamFence(ctx, fence, event, location)
 	case "collision":
-		var transition streampb.CollisionTransition
-		if err := proto.Unmarshal(record.Value, &transition); err != nil {
-			return err
-		}
-		leading := transition.GetLeft()
-		if leading.GetOriginHubId() != d.hubID {
-			return nil
-		}
-		var event gen.CollisionEvent
-		if err := json.Unmarshal(transition.CollisionEventJson, &event); err != nil {
-			return err
-		}
-		if len(event.Collisions) > 0 && event.Collisions[0].Id.String() == transition.GetRight().GetTrackableId() {
-			leading = transition.GetRight()
-		}
-		var location gen.Location
-		if err := json.Unmarshal(leading.LocationJson, &location); err != nil {
-			return err
-		}
-		return service.ApplyStreamCollision(event, gen.TrackableMotion{Id: leading.TrackableId, Location: location})
+		return d.deliverCollision(service, record)
 	default:
 		return fmt.Errorf("unknown gateway stage %q", stage)
 	}

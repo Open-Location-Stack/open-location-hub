@@ -112,7 +112,7 @@ func (c *workspaceChecks) lookup(sub *workspaceSubscription, kind, id string) bo
 }
 
 func (c *workspaceChecks) allowsFilter(sub *workspaceSubscription, filter any, params map[string]any) bool {
-	for _, key := range []string{"provider_id", "source", "zone_id", "fence_id", "foreign_id", "trackable_id", "id", "type"} {
+	for _, key := range []string{"provider_id", "source", "zone_id", "fence_id", "foreign_id", "trackable_id", "id", "type", "object_id_1", "object_id_2"} {
 		if v, ok := params[key]; ok {
 			if _, ok := v.(string); !ok {
 				return false
@@ -143,7 +143,7 @@ func (c *workspaceChecks) allowsFilter(sub *workspaceSubscription, filter any, p
 		}
 		return c.owns(sub, "location_provider", f.ID) || c.owns(sub, "zone", f.ID) || c.owns(sub, "fence", f.ID) || c.owns(sub, "trackable", f.ID)
 	case collisionFilter:
-		return false
+		return allows("trackable", f.ObjectID1) && allows("trackable", f.ObjectID2) && allows("zone", f.ZoneID)
 	default:
 		return true
 	}
@@ -192,6 +192,11 @@ func (c *workspaceChecks) eventVisible(sub *workspaceSubscription, event hub.Eve
 		return envelope.Original == nil || (envelope.Original.Id == envelope.Motion.Id && c.locationVisible(sub, envelope.Original.Location))
 	case hub.FenceEventEnvelope:
 		return c.fenceVisible(sub, envelope)
+	case hub.CollisionEnvelope:
+		participants := envelope.Event.Collisions
+		return envelope.WorkspaceID == sub.provider && len(participants) == 2 && participants[0].Id != participants[1].Id &&
+			c.owns(sub, "location_provider", event.ProviderID) &&
+			c.owns(sub, "trackable", participants[0].Id.String()) && c.owns(sub, "trackable", participants[1].Id.String())
 	case hub.MetadataChange:
 		if !workspaceMetadataType(envelope.Type) {
 			return false

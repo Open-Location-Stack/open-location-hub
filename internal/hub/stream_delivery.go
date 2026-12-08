@@ -59,7 +59,7 @@ func (s *Service) ApplyStreamFence(ctx context.Context, fence gen.Fence, event g
 	return s.publishFenceEvent(ctx, fence, event)
 }
 
-// ApplyStreamCollision publishes a committed collision decision.
-func (s *Service) ApplyStreamCollision(event gen.CollisionEvent, leading gen.TrackableMotion) error {
-	return s.emitCollision(event, leading)
+// ApplyStreamCollision publishes a committed collision decision with its verified workspace.
+func (s *Service) ApplyStreamCollision(event gen.CollisionEvent, leading gen.TrackableMotion, workspace string) error {
+	return s.emitCollision(event, leading, workspace)
 }

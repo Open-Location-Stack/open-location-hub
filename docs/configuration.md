@@ -241,8 +241,9 @@ checkpoints and offsets. For an existing site adopting metadata into owned
 workspaces, start a fresh collision state and transition generation alongside
 the new observation and estimate generation. When reverting to a worker
 that predates workspace ownership, retain the owned topics for recovery and
-use a separate legacy generation. Keep shared gateway collision delivery
-disabled until live subscriptions enforce the same workspace boundary.
+use a separate legacy generation. Workspace WebSocket subscribers receive
+decisions carrying their verified workspace stamp when both participants
+and their provider still belong to the workspace.
 
 ### Configuration relay
 

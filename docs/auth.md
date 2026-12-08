@@ -97,8 +97,11 @@ A workspace-bound WebSocket subscription uses the verified workspace and the
 access token's expiration time. The Hub rejects explicit resource filters
 outside that workspace and checks ownership before projecting or queuing
 events. Subscribe with a fresh token to resume live delivery after expiration.
-The Hub suppresses metadata deletes with no trusted former owner and collision
-events without a verified workspace mapping. Topic permissions still apply.
+The Hub suppresses metadata deletes with no trusted former owner. A workspace
+collision subscription receives Kafka decisions stamped for that workspace
+when the provider and both participants still belong to it. Explicit collision
+object and projection zone filters are subject to the same ownership checks.
+Topic permissions still apply.
 
 ## Authorization Model
 

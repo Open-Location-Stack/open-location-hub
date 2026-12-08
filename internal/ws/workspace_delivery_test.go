@@ -58,7 +58,7 @@ func TestWorkspaceWebSocketRejectsForeignFiltersAndDeliversOnlyOwnedEvents(t *te
 		{topicTrackableMotions, "id", foreignID.String()},
 		{topicFenceEvents, "fence_id", foreignID.String()},
 		{topicMetadataChanges, "id", foreignID.String()},
-		{topicCollisionEvents, "object_id_1", ingressScopeAssetID},
+		{topicCollisionEvents, "object_id_1", foreignID.String()},
 	} {
 		if ack := subscribe(token, test.topic, map[string]any{test.filter: test.value}); ack.Event != "error" || ack.Code == nil || *ack.Code != errUnauthorized {
 			t.Fatalf("accepted foreign filter %s/%s: %+v", test.topic, test.filter, ack)

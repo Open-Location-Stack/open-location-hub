@@ -96,7 +96,8 @@ type TrackableMotionEnvelope struct {
 
 // CollisionEnvelope wraps a collision event.
 type CollisionEnvelope struct {
-	Event gen.CollisionEvent `json:"event"`
+	Event       gen.CollisionEvent `json:"event"`
+	WorkspaceID string             `json:"-"`
 
 	eventJSON json.RawMessage `json:"-"`
 }

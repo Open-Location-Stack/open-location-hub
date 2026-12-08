@@ -235,6 +235,7 @@ Hub behavior:
 - collision events must be sent immediately
 - all collision events are hub-generated
 - the Kafka collision processor evaluates trackable pairs within one configured tracking area using their latest WGS84 motion estimates
+- each workspace's provider and trackables are evaluated separately, and workspace subscriptions receive only verified decisions for their own participants
 - collision thresholds are meter-based and use `Trackable.radius` when present, otherwise zero
 - WGS84 collision checks use a short-range planar approximation instead of geodesic math so evaluation stays cheap on the runtime hot path
 - configure the Collision Processor with the tracking area's providers and the gateway with its transition topic
@@ -392,7 +393,7 @@ Current repository behavior notes:
 - Subscriptions deliver live events from the gateway. A reconnect starts a new subscription at the live stream.
 - authorization is evaluated per WebSocket message using dedicated WebSocket topic permissions from the auth registry
 - With `AUTH_SCOPE_BINDINGS_FILE` configured, a workspace subscription is bound to the verified issuer, subject, and token expiration. Topic permissions still apply. The Hub checks event ownership before projection or queueing and discards queued messages at token expiration. Clients can subscribe with a fresh token to resume live delivery.
-- A workspace subscription naming a foreign provider, trackable, fence, or zone fails with `10004`. An explicit location source filter must resolve to a zone in the workspace. Resource lookups that cannot establish ownership suppress the affected delivery. Workspace subscriptions do not receive collision events or metadata deletes without a trusted owner.
+- A workspace subscription naming a foreign provider, trackable, fence, zone, or collision object fails with `10004`. An explicit location source filter must resolve to a zone in the workspace. Resource lookups that cannot establish ownership suppress the affected delivery. Workspace subscriptions suppress collision events and metadata deletes without a trusted owner.
 - outbound delivery uses bounded per-connection queues with reserved capacity for discrete events and protocol responses. Newer pending location or motion output can replace older pending output. Discrete messages can be dropped when their queue is full.
 - duplicate subscriptions are allowed, with IDs allocated uniquely across connections during hub runtime
 - location/motion subscriptions default to a single EPSG:4326 variant; `crs=local` without a zone returns the original observation, and a target zone or named CRS projects position and geometry

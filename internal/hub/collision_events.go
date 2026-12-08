@@ -141,7 +141,7 @@ func (s *Service) transitionCollision(ctx context.Context, left gen.TrackableMot
 		outcome = "entry"
 	}
 	event := CollisionEventForPair(ids.NewUUID(), kind, now, state.StartTime, left, lt, right, rt, contact.Area, contact.Distance)
-	return s.emitCollision(event, left)
+	return s.emitCollision(event, left, "")
 }
 
 func (s *Service) collisionExitPolicy(ctx context.Context, left gen.TrackableMotion, lt gen.Trackable, right gen.TrackableMotion, rt gen.Trackable) (exitTimerPolicy, float64) {
@@ -200,10 +200,11 @@ func (s *Service) expireCollision(key string, deadline time.Time) (err error) {
 	s.processingState().DeleteCollisionState(key)
 	s.eventScheduler().schedule(key, time.Time{}, nil)
 	event := CollisionEventForPair(ids.NewUUID(), gen.CollisionEnd, deadline, state.StartTime, state.leftMotion, state.leftTrackable, state.rightMotion, state.rightTrackable, nil, state.distance)
-	return s.emitCollision(event, state.leftMotion)
+	return s.emitCollision(event, state.leftMotion, "")
 }
-func (s *Service) emitCollision(event gen.CollisionEvent, leading gen.TrackableMotion) error {
-	busEvent, err := newEvent(EventCollisionEvent, ScopeEPSG4326, timeValue(event.CollisionTime), leading.Location.ProviderId, leading.Id, "", s.cfg.HubID, CollisionEnvelope{Event: event})
+func (s *Service) emitCollision(event gen.CollisionEvent, leading gen.TrackableMotion, workspace string) error {
+	busEvent, err := newEvent(EventCollisionEvent, ScopeEPSG4326, timeValue(event.CollisionTime), leading.Location.ProviderId, leading.Id, "", s.cfg.HubID,
+		CollisionEnvelope{Event: event, WorkspaceID: workspace})
 	if err == nil {
 		s.bus.Emit(busEvent)
 	}

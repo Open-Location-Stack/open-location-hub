@@ -159,7 +159,7 @@ func (c *projectionCache) project(ctx context.Context, event hub.Event, crs, zon
 		if err != nil {
 			return projectionResult{}
 		}
-		event.Payload = hub.CollisionEnvelope{Event: collision}
+		event.Payload = hub.CollisionEnvelope{Event: collision, WorkspaceID: envelope.WorkspaceID}
 	}
 	return projectionResult{event: event, ok: true}
 }
