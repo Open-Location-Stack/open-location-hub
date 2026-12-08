@@ -285,10 +285,11 @@ Kafka ingress resolves observations independently.
 - `AUTH_OIDC_REFRESH_TTL` (duration, default `10m`). Refresh age for remote signing keys, including configured JWKS URLs.
 - `AUTH_HTTP_TIMEOUT` (duration, default `5s`). Total time for one remote signing key refresh, including discovery in OIDC mode.
 - `AUTH_PERMISSIONS_FILE` (YAML path, default `config/auth/permissions.yaml`)
+- `AUTH_SCOPE_BINDINGS_FILE` (optional JSON path for trusted issuer/subject bindings, requires enabled JWT authentication and configured issuer and audience)
 - `AUTH_ROLES_CLAIM` (JWT claim used for role extraction, default `groups`)
 - `AUTH_OWNED_RESOURCES_CLAIM` (JWT object claim for owned resource IDs; see `docs/auth.md` for format and usage)
 
-See [docs/auth.md](auth.md) for the full auth model, Dex setup, and permission file format.
+See [docs/auth.md](auth.md) for the auth model, Dex setup, permissions, and trusted identity bindings.
 
 ## Telemetry
 - `OTEL_ENABLED` (`true`/`false`, default `false`)

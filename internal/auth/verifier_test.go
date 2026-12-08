@@ -58,6 +58,9 @@ func TestStaticAuthenticatorAcceptsToken(t *testing.T) {
 	if principal.Subject != "test" {
 		t.Fatalf("unexpected subject %q", principal.Subject)
 	}
+	if _, ok := principal.Scope(); ok {
+		t.Fatal("an unconfigured authenticator attached a scope")
+	}
 }
 
 func TestOIDCAuthenticatorRecoversFromColdStartAndServesCachedKeysDuringOutage(t *testing.T) {

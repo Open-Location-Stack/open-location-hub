@@ -386,6 +386,7 @@ Current repository behavior notes:
 - `fence_events` comes from the configured geofence transition topic. The Geofence Processor evaluates trackable estimates.
 - Subscriptions deliver live events from the gateway. A reconnect starts a new subscription at the live stream.
 - authorization is evaluated per WebSocket message using dedicated WebSocket topic permissions from the auth registry
+- With `AUTH_SCOPE_BINDINGS_FILE` configured, the shared JWT verifier requires a trusted issuer and subject binding for each authenticated subscribe or publish message. Topic permissions still apply. Workspace filtering for live delivery requires a separate implementation.
 - outbound delivery uses bounded per-connection queues with reserved capacity for discrete events and protocol responses. Newer pending location or motion output can replace older pending output. Discrete messages can be dropped when their queue is full.
 - duplicate subscriptions are allowed, with IDs allocated uniquely across connections during hub runtime
 - location/motion subscriptions default to a single EPSG:4326 variant; `crs=local` without a zone returns the original observation, and a target zone or named CRS projects position and geometry

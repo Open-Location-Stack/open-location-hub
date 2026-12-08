@@ -13,6 +13,12 @@ type Principal struct {
 	Roles          []string
 	OwnedResources map[string]map[string]struct{}
 	Claims         map[string]any
+	scope          Scope
+}
+
+// Scope returns the authorization scope assigned by the operator's bindings file.
+func (p *Principal) Scope() (Scope, bool) {
+	return p.scope, p.scope.operator || p.scope.workspaceID != ""
 }
 
 // WithPrincipal stores the authenticated principal on the request context.

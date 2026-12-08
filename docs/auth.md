@@ -36,6 +36,34 @@ Relevant settings:
 - `AUTH_HTTP_TIMEOUT`
 - `AUTH_OIDC_REFRESH_TTL`
 
+## Trusted FORMATION identities
+
+Set `AUTH_SCOPE_BINDINGS_FILE` to opt in to an operator-managed map from each
+verified JWT issuer and subject to a FORMATION workspace or Hub operator. The
+Hub requires an enabled JWT mode, `AUTH_ISSUER`, and `AUTH_AUDIENCE`. Mount the
+JSON file as read-only and restart the Hub when the bindings change.
+
+```json
+[
+  {"issuer": "https://identity.example.com", "subject": "agent-a", "workspace_id": "workspace-a"},
+  {"issuer": "https://identity.example.com", "subject": "hub-operator", "operator": true}
+]
+```
+
+Every entry must use the configured issuer and an exact subject from a signed
+token. Each issuer and subject pair may appear once. A workspace identity's
+provider ID is its workspace ID. Hub operators require an explicit entry and
+the same operation permissions as other identities. The Hub rejects a missing,
+empty, or invalid bindings file during startup. Leave the setting unset to
+disable identity binding.
+
+REST requests and WebSocket messages use the same binding check after JWT
+verification. A verified identity without a binding receives HTTP 403 or the
+corresponding WebSocket authorization error. The bindings file defines the
+workspace, provider, and operator scope independently of routing claims and
+request bodies. Resource operations, storage, Kafka processing, and
+live subscriptions still require separate scope enforcement for a shared Hub.
+
 ## Authorization Model
 
 Authorization uses a role and ownership based model:

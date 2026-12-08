@@ -31,6 +31,9 @@ just check
 ```
 
 Covers config parsing/defaults, auth verification behavior, and MQTT topic mapping.
+The trusted identity binding tests verify exact issuer and subject matching,
+startup rejection of invalid manifests, and that routing claims cannot change
+the bound FORMATION workspace or operator scope.
 Covers CRS/georeferencing round trips, randomized globe-wide coordinate conversion cases, service-level publication behavior, and RPC bridge validation such as local built-in methods, aggregation behavior, and per-method authorization.
 The unit-test packages now avoid shared process-global test state so `t.Parallel()` can be used broadly, including the runtime-entry and config suites.
 

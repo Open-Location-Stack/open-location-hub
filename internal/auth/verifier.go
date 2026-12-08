@@ -48,6 +48,24 @@ type hybridAuthenticator struct {
 
 // NewAuthenticator builds the configured authentication strategy.
 func NewAuthenticator(ctx context.Context, cfg config.AuthConfig) (Authenticator, error) {
+	if cfg.ScopeBindingsFile == "" {
+		return newAuthenticator(ctx, cfg)
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	bindings, err := loadScopeBindings(cfg.ScopeBindingsFile, cfg.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	verifier, err := newAuthenticator(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return scopedAuthenticator{verifier: verifier, bindings: bindings}, nil
+}
+
+func newAuthenticator(ctx context.Context, cfg config.AuthConfig) (Authenticator, error) {
 	if !cfg.Enabled || cfg.Mode == "none" {
 		return noneAuthenticator{}, nil
 	}

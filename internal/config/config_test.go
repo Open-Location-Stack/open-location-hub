@@ -103,6 +103,42 @@ func TestEnabledAuthRequiresPermissionsFile(t *testing.T) {
 	}
 }
 
+func TestScopeBindingsConfigRequiresEnabledJWTWithIssuerAndAudience(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "valid"},
+		{name: "auth disabled", key: "AUTH_ENABLED", value: "false"},
+		{name: "no JWT mode", key: "AUTH_MODE", value: "none"},
+		{name: "missing issuer", key: "AUTH_ISSUER"},
+		{name: "missing audience", key: "AUTH_AUDIENCE"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			settings := map[string]string{
+				"AUTH_MODE":                "static",
+				"AUTH_STATIC_PUBLIC_KEYS":  "key",
+				"AUTH_SCOPE_BINDINGS_FILE": "bindings.json",
+				"AUTH_ISSUER":              "https://identity.example.com",
+				"AUTH_AUDIENCE":            "hub",
+			}
+			if tt.key != "" {
+				settings[tt.key] = tt.value
+				if _, err := configFromMap(settings); err == nil {
+					t.Fatal("expected validation error")
+				}
+				return
+			}
+			cfg, err := configFromMap(settings)
+			if err != nil || cfg.Auth.ScopeBindingsFile != "bindings.json" {
+				t.Fatalf("unexpected scope configuration: %q, %v", cfg.Auth.ScopeBindingsFile, err)
+			}
+		})
+	}
+}
+
 func TestTransientStateSettingsMustBePositive(t *testing.T) {
 	t.Parallel()
 

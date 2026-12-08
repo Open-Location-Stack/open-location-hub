@@ -74,6 +74,7 @@ type AuthConfig struct {
 	OIDCJWKSRefreshTTL  time.Duration
 	HTTPTimeout         time.Duration
 	PermissionsFile     string
+	ScopeBindingsFile   string
 	RolesClaim          string
 	OwnedResourcesClaim string
 	Enabled             bool
@@ -179,6 +180,7 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 			OIDCJWKSRefreshTTL:  durationEnvWithLookup(lookup, "AUTH_OIDC_REFRESH_TTL", 10*time.Minute),
 			HTTPTimeout:         durationEnvWithLookup(lookup, "AUTH_HTTP_TIMEOUT", 5*time.Second),
 			PermissionsFile:     envWithLookup(lookup, "AUTH_PERMISSIONS_FILE", "config/auth/permissions.yaml"),
+			ScopeBindingsFile:   envWithLookup(lookup, "AUTH_SCOPE_BINDINGS_FILE", ""),
 			RolesClaim:          envWithLookup(lookup, "AUTH_ROLES_CLAIM", "groups"),
 			OwnedResourcesClaim: envWithLookup(lookup, "AUTH_OWNED_RESOURCES_CLAIM", "owned_resources"),
 			Enabled:             boolEnvWithLookup(lookup, "AUTH_ENABLED", true),
@@ -312,6 +314,17 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 
 // Validate checks that the authentication settings are internally consistent.
 func (a AuthConfig) Validate() error {
+	if a.ScopeBindingsFile != "" {
+		if !a.Enabled || a.Mode == "none" {
+			return fmt.Errorf("AUTH_SCOPE_BINDINGS_FILE requires enabled JWT authentication")
+		}
+		if strings.TrimSpace(a.Issuer) == "" {
+			return fmt.Errorf("AUTH_SCOPE_BINDINGS_FILE requires AUTH_ISSUER")
+		}
+		if len(clean(a.Audience)) == 0 {
+			return fmt.Errorf("AUTH_SCOPE_BINDINGS_FILE requires AUTH_AUDIENCE")
+		}
+	}
 	if !a.Enabled {
 		return nil
 	}
