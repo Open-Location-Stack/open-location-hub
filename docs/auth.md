@@ -61,8 +61,24 @@ REST requests and WebSocket messages use the same binding check after JWT
 verification. A verified identity without a binding receives HTTP 403 or the
 corresponding WebSocket authorization error. The bindings file defines the
 workspace, provider, and operator scope independently of routing claims and
-request bodies. Resource operations, storage, Kafka processing, and
-live subscriptions still require separate scope enforcement for a shared Hub.
+request bodies.
+
+Provider metadata and current-location routes apply both route permissions
+and the verified workspace binding. A tenant can create its exact provider ID.
+Provider lists, summaries, sensors, and latest-location reads and deletes use
+the provider row owned by that workspace. A tenant's collection delete applies
+only to its provider. Operators retain installation-wide access where their
+route permissions allow it.
+
+Existing providers stay unowned after the schema upgrade. An operator must
+explicitly adopt the verified provider row before the matching tenant can use
+it. For a reviewed adoption, set the provider row's `workspace_id` to its exact
+`id` in PostgreSQL while the row is still unowned. Provider payload properties
+carry no authorization. Ownership remains recorded after the provider is
+deleted.
+
+Related-resource results, Kafka processing, and live subscriptions still
+require separate scope enforcement for a shared Hub.
 
 A workspace-bound caller submits locations for its bound provider and names
 one owned trackable assigned to that provider per observation. Proximity

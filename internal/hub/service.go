@@ -549,8 +549,23 @@ func (s *Service) PutZoneTransform(ctx context.Context, id openapi_types.UUID, b
 	}, nil
 }
 
-// ListProviders returns all location providers known to the hub.
+// ListProviders returns the location providers visible to the caller.
 func (s *Service) ListProviders(ctx context.Context) ([]gen.LocationProvider, error) {
+	if id, scoped := workspaceProviderID(ctx); scoped {
+		row, err := s.queries.GetWorkspaceProvider(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return []gen.LocationProvider{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		provider, err := decodePayload[gen.LocationProvider](row.Payload)
+		if err != nil {
+			return nil, err
+		}
+		provider.Id = row.ID
+		return []gen.LocationProvider{provider}, nil
+	}
 	if cache := s.metadataCache(); cache != nil {
 		return cache.ListProviders(), nil
 	}
@@ -571,15 +586,23 @@ func (s *Service) ListProviders(ctx context.Context) ([]gen.LocationProvider, er
 
 // CreateProvider validates and stores a new location provider.
 func (s *Service) CreateProvider(ctx context.Context, body gen.LocationProviderWrite) (gen.LocationProvider, error) {
+	var workspaceID pgtype.Text
+	if id, scoped := workspaceProviderID(ctx); scoped {
+		if body.Id != id {
+			return gen.LocationProvider{}, &HTTPError{Status: 403, Type: "forbidden", Message: "provider is outside the caller's workspace"}
+		}
+		workspaceID = pgtype.Text{String: id, Valid: true}
+	}
 	provider, payload, err := normalizeProvider(body, "")
 	if err != nil {
 		return gen.LocationProvider{}, err
 	}
 	row, err := s.queries.CreateProvider(ctx, sqlcgen.CreateProviderParams{
-		ID:      provider.Id,
-		Type:    provider.Type,
-		Name:    textParam(provider.Name),
-		Payload: payload,
+		ID:          provider.Id,
+		Type:        provider.Type,
+		Name:        textParam(provider.Name),
+		Payload:     payload,
+		WorkspaceID: workspaceID,
 	})
 	if err != nil {
 		return gen.LocationProvider{}, translateDBError(err)
@@ -601,6 +624,18 @@ func (s *Service) CreateProvider(ctx context.Context, body gen.LocationProviderW
 
 // GetProvider returns a location provider by identifier.
 func (s *Service) GetProvider(ctx context.Context, id string) (gen.LocationProvider, error) {
+	if workspace, scoped := workspaceProviderID(ctx); scoped {
+		if id != workspace {
+			return gen.LocationProvider{}, notFound("provider not found")
+		}
+		row, err := s.queries.GetWorkspaceProvider(ctx, workspace)
+		if err != nil {
+			return gen.LocationProvider{}, translateDBError(err)
+		}
+		item, err := decodePayload[gen.LocationProvider](row.Payload)
+		item.Id = row.ID
+		return item, err
+	}
 	if cache := s.metadataCache(); cache != nil {
 		if item, ok := cache.ProviderByID(id); ok {
 			return item, nil
@@ -616,16 +651,26 @@ func (s *Service) GetProvider(ctx context.Context, id string) (gen.LocationProvi
 
 // UpdateProvider validates and replaces an existing location provider.
 func (s *Service) UpdateProvider(ctx context.Context, id string, body gen.LocationProviderWrite) (gen.LocationProvider, error) {
+	workspace, scoped := workspaceProviderID(ctx)
+	if scoped && id != workspace {
+		return gen.LocationProvider{}, notFound("provider not found")
+	}
 	provider, payload, err := normalizeProvider(body, id)
 	if err != nil {
 		return gen.LocationProvider{}, err
 	}
-	row, err := s.queries.UpdateProvider(ctx, sqlcgen.UpdateProviderParams{
+	params := sqlcgen.UpdateProviderParams{
 		ID:      id,
 		Type:    provider.Type,
 		Name:    textParam(provider.Name),
 		Payload: payload,
-	})
+	}
+	var row sqlcgen.Provider
+	if scoped {
+		row, err = s.queries.UpdateWorkspaceProvider(ctx, sqlcgen.UpdateWorkspaceProviderParams(params))
+	} else {
+		row, err = s.queries.UpdateProvider(ctx, params)
+	}
 	if err != nil {
 		return gen.LocationProvider{}, translateDBError(err)
 	}
@@ -646,7 +691,16 @@ func (s *Service) UpdateProvider(ctx context.Context, id string, body gen.Locati
 
 // DeleteProvider removes a location provider by identifier.
 func (s *Service) DeleteProvider(ctx context.Context, id string) error {
-	rows, err := s.queries.DeleteProvider(ctx, id)
+	var rows int64
+	var err error
+	if workspace, scoped := workspaceProviderID(ctx); scoped {
+		if id != workspace {
+			return notFound("provider not found")
+		}
+		rows, err = s.queries.DeleteWorkspaceProvider(ctx, workspace)
+	} else {
+		rows, err = s.queries.DeleteProvider(ctx, id)
+	}
 	if err != nil {
 		return translateDBError(err)
 	}
@@ -666,9 +720,21 @@ func (s *Service) DeleteProvider(ctx context.Context, id string) error {
 	return nil
 }
 
-// ListProviderLocations returns the active latest locations held in memory.
-func (s *Service) ListProviderLocations(_ context.Context) ([]gen.Location, error) {
-	locations := s.processingState().ListLatestLocations()
+// ListProviderLocations returns the active latest locations visible to the caller.
+func (s *Service) ListProviderLocations(ctx context.Context) ([]gen.Location, error) {
+	var locations []gen.Location
+	if id, scoped := workspaceProviderID(ctx); scoped {
+		exists, err := s.queries.WorkspaceProviderExists(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return []gen.Location{}, nil
+		}
+		locations = s.processingState().listLatestProviderLocations(id)
+	} else {
+		locations = s.processingState().ListLatestLocations()
+	}
 	sort.Slice(locations, func(i, j int) bool {
 		return locationTime(locations[i]).After(locationTime(locations[j]))
 	})
@@ -677,8 +743,8 @@ func (s *Service) ListProviderLocations(_ context.Context) ([]gen.Location, erro
 
 // GetProviderLocation returns the latest location known for a provider.
 func (s *Service) GetProviderLocation(ctx context.Context, id string) (gen.Location, error) {
-	if _, ok := s.providerByID(ctx, id); !ok {
-		return gen.Location{}, notFound("provider not found")
+	if err := s.checkProviderLocationAccess(ctx, id); err != nil {
+		return gen.Location{}, err
 	}
 	location, ok := s.processingState().GetLatestProviderLocation(id)
 	if !ok {
@@ -695,8 +761,8 @@ func (s *Service) PutProviderLocation(ctx context.Context, id string, location g
 
 // DeleteProviderLocation clears the active latest location state for a provider.
 func (s *Service) DeleteProviderLocation(ctx context.Context, id string) error {
-	if _, ok := s.providerByID(ctx, id); !ok {
-		return notFound("provider not found")
+	if err := s.checkProviderLocationAccess(ctx, id); err != nil {
+		return err
 	}
 	removed := s.deleteProviderState(ctx, id)
 	if !removed {
@@ -705,8 +771,15 @@ func (s *Service) DeleteProviderLocation(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeleteProviderLocations clears all active latest provider location state.
-func (s *Service) DeleteProviderLocations(_ context.Context) error {
+// DeleteProviderLocations clears the latest location state of visible providers.
+func (s *Service) DeleteProviderLocations(ctx context.Context) error {
+	if id, scoped := workspaceProviderID(ctx); scoped {
+		exists, err := s.queries.WorkspaceProviderExists(ctx, id)
+		if exists {
+			s.deleteProviderState(ctx, id)
+		}
+		return err
+	}
 	for _, location := range s.processingState().ListLatestLocations() {
 		_ = s.deleteProviderState(context.Background(), location.ProviderId)
 	}

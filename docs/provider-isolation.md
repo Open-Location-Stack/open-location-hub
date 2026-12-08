@@ -54,6 +54,19 @@ provider. A workspace-bound proximity request fails because the payload has
 no trackable ID. Zone ownership and live delivery have their own
 shared-hosting requirements.
 
+## Provider REST ownership
+
+`TestWorkspaceProviderREST` exercises the signed workspace and operator
+bindings with the production REST router and PostgreSQL. It covers provider
+creation, metadata and sensors, collections, and single and bulk reads and
+deletes of current locations. A tenant's provider must have a matching
+authoritative owner, even when its role has broad route permissions. Tenant
+access to an existing unowned provider starts after explicit operator adoption.
+
+Provider-to-trackable and logical provider-to-fence reads apply ownership on
+both the requested provider and returned metadata. Geometric queries also
+depend on the scope of the projection and fence catalog used for evaluation.
+
 ## Required for shared hosting
 
 - Resolve workspace and provider grants from the verified caller and a

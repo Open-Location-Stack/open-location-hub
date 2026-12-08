@@ -36,6 +36,14 @@ SELECT id, type, name, payload, created_at, updated_at, workspace_id
 FROM providers
 WHERE id = $1;
 
+-- name: GetWorkspaceProvider :one
+SELECT id, type, name, payload, created_at, updated_at, workspace_id
+FROM providers
+WHERE id = $1 AND workspace_id = $1;
+
+-- name: WorkspaceProviderExists :one
+SELECT EXISTS (SELECT 1 FROM providers WHERE id = $1 AND workspace_id = $1);
+
 -- name: ListProviders :many
 SELECT id, type, name, payload, created_at, updated_at, workspace_id
 FROM providers
@@ -50,9 +58,22 @@ SET type = $2,
 WHERE id = $1
 RETURNING id, type, name, payload, created_at, updated_at, workspace_id;
 
+-- name: UpdateWorkspaceProvider :one
+UPDATE providers
+SET type = $2,
+    name = $3,
+    payload = $4,
+    updated_at = NOW()
+WHERE id = $1 AND workspace_id = $1
+RETURNING id, type, name, payload, created_at, updated_at, workspace_id;
+
 -- name: DeleteProvider :execrows
 DELETE FROM providers
 WHERE id = $1;
+
+-- name: DeleteWorkspaceProvider :execrows
+DELETE FROM providers
+WHERE id = $1 AND workspace_id = $1;
 
 -- name: CreateTrackable :one
 INSERT INTO trackables (id, type, name, payload, workspace_id)

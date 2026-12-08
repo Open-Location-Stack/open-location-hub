@@ -191,6 +191,19 @@ func (q *Queries) DeleteTrackable(ctx context.Context, id pgtype.UUID) (int64, e
 	return result.RowsAffected(), nil
 }
 
+const deleteWorkspaceProvider = `-- name: DeleteWorkspaceProvider :execrows
+DELETE FROM providers
+WHERE id = $1 AND workspace_id = $1
+`
+
+func (q *Queries) DeleteWorkspaceProvider(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteWorkspaceProvider, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteZone = `-- name: DeleteZone :execrows
 DELETE FROM zones
 WHERE id = $1
@@ -256,6 +269,27 @@ WHERE id = $1
 func (q *Queries) GetTrackable(ctx context.Context, id pgtype.UUID) (Trackable, error) {
 	row := q.db.QueryRow(ctx, getTrackable, id)
 	var i Trackable
+	err := row.Scan(
+		&i.ID,
+		&i.Type,
+		&i.Name,
+		&i.Payload,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WorkspaceID,
+	)
+	return i, err
+}
+
+const getWorkspaceProvider = `-- name: GetWorkspaceProvider :one
+SELECT id, type, name, payload, created_at, updated_at, workspace_id
+FROM providers
+WHERE id = $1 AND workspace_id = $1
+`
+
+func (q *Queries) GetWorkspaceProvider(ctx context.Context, id string) (Provider, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceProvider, id)
+	var i Provider
 	err := row.Scan(
 		&i.ID,
 		&i.Type,
@@ -538,6 +572,43 @@ func (q *Queries) UpdateTrackable(ctx context.Context, arg UpdateTrackableParams
 	return i, err
 }
 
+const updateWorkspaceProvider = `-- name: UpdateWorkspaceProvider :one
+UPDATE providers
+SET type = $2,
+    name = $3,
+    payload = $4,
+    updated_at = NOW()
+WHERE id = $1 AND workspace_id = $1
+RETURNING id, type, name, payload, created_at, updated_at, workspace_id
+`
+
+type UpdateWorkspaceProviderParams struct {
+	ID      string
+	Type    string
+	Name    pgtype.Text
+	Payload []byte
+}
+
+func (q *Queries) UpdateWorkspaceProvider(ctx context.Context, arg UpdateWorkspaceProviderParams) (Provider, error) {
+	row := q.db.QueryRow(ctx, updateWorkspaceProvider,
+		arg.ID,
+		arg.Type,
+		arg.Name,
+		arg.Payload,
+	)
+	var i Provider
+	err := row.Scan(
+		&i.ID,
+		&i.Type,
+		&i.Name,
+		&i.Payload,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WorkspaceID,
+	)
+	return i, err
+}
+
 const updateZone = `-- name: UpdateZone :one
 UPDATE zones
 SET type = $2,
@@ -573,4 +644,15 @@ func (q *Queries) UpdateZone(ctx context.Context, arg UpdateZoneParams) (Zone, e
 		&i.WorkspaceID,
 	)
 	return i, err
+}
+
+const workspaceProviderExists = `-- name: WorkspaceProviderExists :one
+SELECT EXISTS (SELECT 1 FROM providers WHERE id = $1 AND workspace_id = $1)
+`
+
+func (q *Queries) WorkspaceProviderExists(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRow(ctx, workspaceProviderExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }

@@ -187,6 +187,21 @@ func (s *ProcessingState) ListLatestLocations() []gen.Location {
 	return locations
 }
 
+func (s *ProcessingState) listLatestProviderLocations(providerID string) []gen.Location {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now := s.nowUTC()
+	keys := s.providerLocationKeys[providerID]
+	locations := make([]gen.Location, 0, len(keys))
+	for key := range keys {
+		item := s.latestLocations[key]
+		if item.expiresAt.After(now) {
+			locations = append(locations, item.value)
+		}
+	}
+	return locations
+}
+
 func (s *ProcessingState) SetTrackableLocation(key string, value gen.Location, ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
