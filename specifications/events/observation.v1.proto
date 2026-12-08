@@ -181,6 +181,8 @@ message CollisionSample {
   int64 exit_delay_nanos = 14;
   bool eligible = 15;
   bytes geometry_json = 16;
+  // Verified owner of the provider and trackable. Empty denotes legacy unowned data.
+  string workspace_id = 17;
 }
 
 // CollisionPairInput carries two asset versions for evaluation or a deadline.

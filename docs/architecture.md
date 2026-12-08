@@ -33,12 +33,16 @@ uses the corresponding workspace's zone transforms and fence catalog, and
 checks the owner again when a membership timer fires. A mismatched provider,
 trackable, or checkpoint cannot advance an owned estimate.
 
+The Kafka collision processor uses separate spatial indexes, pair keys and
+checkpoints for each workspace. The estimate's workspace must agree with the
+provider and trackable owners, and local coordinates use that workspace's
+zone transforms. Samples from unowned data still use the legacy key space.
+
 Keep the dedicated deployment profile until the REST, live delivery, and
-partner-ingress isolation checks pass. Kafka collision processing currently
-skips owned assets until collision cells and pairs are partitioned by
-workspace. For existing data adopted into a workspace, use fresh stream and
-checkpoint state at cutover so retained observations from the earlier
-unowned configuration cannot acquire authority under the new owner.
+partner-ingress isolation checks pass. For existing data adopted into a
+workspace, use fresh stream and checkpoint state at cutover so retained
+observations from the earlier unowned configuration cannot acquire authority
+under the new owner.
 
 ## Kafka processing and delivery
 

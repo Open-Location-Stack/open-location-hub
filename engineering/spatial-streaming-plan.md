@@ -76,8 +76,10 @@ worker eviction and retention expiry before pilot signoff.
   excessive clock skew. Configuration and observations have independent
   ordering. Re-evaluating a stationary trackable after a configuration change
   needs an explicit trigger and revision policy.
-- Evaluate collision partitioning when one site's measured load exceeds one
-  processor. A design must handle boundary overlap, moving assets, duplicate
+- Evaluate distributing a site's collision workload when its measured load
+  exceeds one processor. Workspace isolation currently partitions spatial
+  indexes and contact state within one worker. Distribution across workers
+  must handle boundary overlap, moving assets, duplicate
   candidates, stable pair ownership and timer handoff. Demonstrate a drop in
   the busiest worker's oldest lag with event parity under peak density.
 - Define how clients detect and recover gaps before introducing durable

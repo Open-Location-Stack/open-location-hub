@@ -41,6 +41,9 @@ func evaluateCollisionPair(input *streampb.CollisionPairInput, previous *collisi
 		}
 		return previous.expire(at)
 	}
+	if err := validatePairSamples(input.Left, input.Right); err != nil {
+		return nil, nil, "", err
+	}
 	var lastLeft, lastRight *collisionPose
 	if previous != nil {
 		lastLeft, lastRight = previous.left, previous.right
@@ -123,6 +126,10 @@ func evaluateCollisionPair(input *streampb.CollisionPairInput, previous *collisi
 
 func mergeCollisionPose(prior *collisionPose, input *streampb.CollisionSample) (*collisionPose, error) {
 	if prior != nil {
+		if input.OriginHubId != prior.sample.OriginHubId || input.TrackableId != prior.sample.TrackableId ||
+			input.WorkspaceId != prior.sample.WorkspaceId {
+			return nil, fmt.Errorf("collision sample changes pair identity")
+		}
 		if input.Sequence < prior.sample.Sequence {
 			return prior, nil
 		}
@@ -222,20 +229,29 @@ func collisionPairDeadlineID(generation []byte, at time.Time) [32]byte {
 
 func validatePairSamples(left, right *streampb.CollisionSample) error {
 	if left == nil || right == nil || left.OriginHubId == "" || left.OriginHubId != right.OriginHubId ||
+		left.WorkspaceId != right.WorkspaceId ||
 		left.TrackableId == "" || left.TrackableId >= right.TrackableId {
 		return fmt.Errorf("invalid collision pair scope")
 	}
 	for _, sample := range []*streampb.CollisionSample{left, right} {
-		if len(sample.EstimateId) != sha256.Size || sample.Sequence == 0 || sample.ProcessedAtUnixNano <= 0 ||
-			sample.ExpiresAtUnixNano <= sample.ProcessedAtUnixNano || sample.ConfigurationRevision < 0 {
-			return fmt.Errorf("invalid collision sample identity")
+		if err := validateCollisionSample(sample); err != nil {
+			return err
 		}
-		if sample.Eligible && (!(sample.RadiusMeters >= 0 && sample.ExitToleranceMeters >= 0 &&
-			sample.RadiusMeters+sample.ExitToleranceMeters <= collisionMaxReachMeters) ||
-			sample.ToleranceTimeoutNanos < -1 || sample.ExitDelayNanos < -1 ||
-			(sample.ExtrusionMeters != nil && (math.IsNaN(*sample.ExtrusionMeters) || math.IsInf(*sample.ExtrusionMeters, 0) || *sample.ExtrusionMeters < 0))) {
-			return fmt.Errorf("invalid eligible collision extent or timer")
-		}
+	}
+	return nil
+}
+
+func validateCollisionSample(sample *streampb.CollisionSample) error {
+	if sample.OriginHubId == "" || sample.TrackableId == "" || len(sample.EstimateId) != sha256.Size ||
+		sample.Sequence == 0 || sample.ProcessedAtUnixNano <= 0 ||
+		sample.ExpiresAtUnixNano <= sample.ProcessedAtUnixNano || sample.ConfigurationRevision < 0 {
+		return fmt.Errorf("invalid collision sample identity")
+	}
+	if sample.Eligible && (!(sample.RadiusMeters >= 0 && sample.ExitToleranceMeters >= 0 &&
+		sample.RadiusMeters+sample.ExitToleranceMeters <= collisionMaxReachMeters) ||
+		sample.ToleranceTimeoutNanos < -1 || sample.ExitDelayNanos < -1 ||
+		(sample.ExtrusionMeters != nil && (math.IsNaN(*sample.ExtrusionMeters) || math.IsInf(*sample.ExtrusionMeters, 0) || *sample.ExtrusionMeters < 0))) {
+		return fmt.Errorf("invalid eligible collision extent or timer")
 	}
 	return nil
 }

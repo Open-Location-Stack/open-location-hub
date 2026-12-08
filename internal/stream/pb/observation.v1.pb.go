@@ -1206,8 +1206,10 @@ type CollisionSample struct {
 	ExitDelayNanos        int64                  `protobuf:"varint,14,opt,name=exit_delay_nanos,json=exitDelayNanos,proto3" json:"exit_delay_nanos,omitempty"`
 	Eligible              bool                   `protobuf:"varint,15,opt,name=eligible,proto3" json:"eligible,omitempty"`
 	GeometryJson          []byte                 `protobuf:"bytes,16,opt,name=geometry_json,json=geometryJson,proto3" json:"geometry_json,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Verified owner of the provider and trackable. Empty denotes legacy unowned data.
+	WorkspaceId   string `protobuf:"bytes,17,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CollisionSample) Reset() {
@@ -1350,6 +1352,13 @@ func (x *CollisionSample) GetGeometryJson() []byte {
 		return x.GeometryJson
 	}
 	return nil
+}
+
+func (x *CollisionSample) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
 }
 
 // CollisionPairInput carries two asset versions for evaluation or a deadline.
@@ -2183,7 +2192,7 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\vnext_offset\x18\x02 \x01(\x03R\n" +
 	"nextOffset\x12.\n" +
 	"\x13transition_topic_id\x18\x03 \x01(\fR\x11transitionTopicId\x12)\n" +
-	"\x10topology_version\x18\x04 \x01(\rR\x0ftopologyVersion\"\xb9\x05\n" +
+	"\x10topology_version\x18\x04 \x01(\rR\x0ftopologyVersion\"\xdc\x05\n" +
 	"\x0fCollisionSample\x12\x1f\n" +
 	"\vestimate_id\x18\x01 \x01(\fR\n" +
 	"estimateId\x12\"\n" +
@@ -2203,7 +2212,8 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\x17tolerance_timeout_nanos\x18\r \x01(\x03R\x15toleranceTimeoutNanos\x12(\n" +
 	"\x10exit_delay_nanos\x18\x0e \x01(\x03R\x0eexitDelayNanos\x12\x1a\n" +
 	"\beligible\x18\x0f \x01(\bR\beligible\x12#\n" +
-	"\rgeometry_json\x18\x10 \x01(\fR\fgeometryJsonB\x13\n" +
+	"\rgeometry_json\x18\x10 \x01(\fR\fgeometryJson\x12!\n" +
+	"\fworkspace_id\x18\x11 \x01(\tR\vworkspaceIdB\x13\n" +
 	"\x11_extrusion_meters\"\xcc\x03\n" +
 	"\x12CollisionPairInput\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12)\n" +

@@ -214,9 +214,11 @@ Use the same configuration reader as the Geofence Processor. Set
 `KAFKA_COLLISION_PROVIDER_IDS` to the comma-separated provider IDs for one
 independent tracking area. The worker consumes the site's enriched-location
 topic and filters estimates by provider. It performs candidate lookup and
-contact evaluation in the same process. Site-local locations need zone
-control points so the processor can project them to WGS84 for collision
-events. Combined radius and exit tolerance is limited to 1,000 m per sample.
+contact evaluation in the same process, with a separate spatial index and
+pair state for each verified workspace. Site-local locations need control
+points in a zone owned by the same workspace so the processor can project
+them to WGS84. Combined radius and exit tolerance is limited to 1,000 m per
+sample.
 
 | Setting | Default | Use |
 | --- | --- | --- |
@@ -233,6 +235,14 @@ permissions on the estimate topic and use `KAFKA_GATEWAY_COLLISION_TOPIC` to
 expose events. In Compose, use `KAFKA_COLLISION_TRANSITION_RETENTION_MS` to
 override retention. Verify the processor meets the site latency target at
 peak traffic.
+
+The new processor can restore an unchanged legacy deployment's collision
+checkpoints and offsets. For an existing site adopting metadata into owned
+workspaces, start a fresh collision state and transition generation alongside
+the new observation and estimate generation. When reverting to a worker
+that predates workspace ownership, retain the owned topics for recovery and
+use a separate legacy generation. Keep shared gateway collision delivery
+disabled until live subscriptions enforce the same workspace boundary.
 
 ### Configuration relay
 

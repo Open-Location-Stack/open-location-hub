@@ -130,6 +130,155 @@ func TestCollisionProcessorJoinsLocationsFromDifferentPartitions(t *testing.T) {
 	}
 }
 
+func TestCollisionProcessorIsolatesWorkspaceAcrossCheckpointReplay(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(1700000000, 0).UTC()
+	cfg := newLocatingConfiguration(1)
+	cfg.geometry = &fenceConfiguration{}
+	cfg.geometry.rebuild()
+	type track struct {
+		id, provider, workspace string
+	}
+	groups := make([][2]track, 3)
+	for i, owner := range []string{"workspace-a", "workspace-b", ""} {
+		provider := owner
+		if provider == "" {
+			provider = "gps"
+		}
+		providerShard := &cfg.shards[configurationShard(provider)]
+		setWorkspace(&providerShard.providerWorkspace, provider, owner)
+		for j := range groups[i] {
+			id := uuid.New()
+			trackShard := &cfg.shards[configurationShard(id.String())]
+			if trackShard.trackables == nil {
+				trackShard.trackables = make(map[string]gen.Trackable)
+			}
+			trackShard.trackables[id.String()] = gen.Trackable{Id: id, Radius: proto.Float64(50)}
+			setWorkspace(&trackShard.trackWorkspace, id.String(), owner)
+			groups[i][j] = track{id.String(), provider, owner}
+		}
+	}
+	watch := &ConfigurationWatch{hubID: "hub"}
+	watch.cache.Store(cfg)
+	worker := &CollisionProcessor{
+		watch: watch, providers: map[string]struct{}{"workspace-a": {}, "workspace-b": {}, "gps": {}}, ttl: time.Minute,
+		store: &checkpointStore{topic: "state"}, outputTopic: "transitions",
+	}
+	worker.restoreSite(newCollisionSite())
+	changes := make(map[string]*collisionPair)
+	var samples []*kgo.Record
+	submit := func(input track, sequence uint64, at time.Time) []*streampb.CollisionTransition {
+		t.Helper()
+		estimate := collisionTestEstimate(t, input.id, sequence, 0.0001)
+		estimate.ConfigurationRevision = proto.Int64(cfg.revision)
+		estimate.WorkspaceId = input.workspace
+		var location gen.Location
+		if err := json.Unmarshal(estimate.LocationJson, &location); err != nil {
+			t.Fatal(err)
+		}
+		location.ProviderId = input.provider
+		locationJSON, err := json.Marshal(location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		estimate.LocationJson = locationJSON
+		payload, err := proto.Marshal(estimate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, err := worker.processLocation(t.Context(), &kgo.Record{
+			Key: []byte(trackableStreamKey("hub", input.id)), Value: payload, Timestamp: at,
+		}, changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var events []*streampb.CollisionTransition
+		for _, record := range records {
+			switch record.Topic {
+			case worker.outputTopic:
+				event := new(streampb.CollisionTransition)
+				if err := proto.Unmarshal(record.Value, event); err != nil {
+					t.Fatal(err)
+				}
+				if event.Left.WorkspaceId != input.workspace || event.Right.WorkspaceId != input.workspace {
+					t.Fatalf("unexpected workspace in collision transition: %v", event)
+				}
+				events = append(events, event)
+			case worker.store.topic:
+				samples = append(samples, record)
+			}
+		}
+		return events
+	}
+
+	for _, pair := range groups {
+		if events := submit(pair[0], 1, at); len(events) != 0 {
+			t.Fatalf("first track in %q collided with another workspace", pair[0].workspace)
+		}
+		requireCollisionTransition(t, submit(pair[1], 1, at), nil, gen.CollisionStart, at, pair[1].id)
+	}
+	forged := groups[0][0]
+	forged.provider, forged.workspace = "workspace-b", "workspace-b"
+	if got := submit(forged, 2, at); len(got) != 0 || len(samples) != 6 || len(changes) != 3 {
+		t.Fatal("an estimate with the wrong owner wrote collision output or state")
+	}
+	if got := string(samples[4].Key); got != collisionSamplePrefix+groups[2][0].id {
+		t.Fatalf("legacy sample key changed: %q", got)
+	}
+
+	restored := newCollisionSite()
+	for _, record := range samples {
+		if err := restored.applySampleCheckpoint(record, watch.hubID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkpoints, err := worker.store.collisionPairRecords(map[int32]*collisionPairPartition{0: {pairs: changes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range checkpoints {
+		if err := applyCollisionPairCheckpoint(restored.pairs, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worker.restoreSite(restored)
+	if len(restored.samples) != 6 || len(restored.trees) != 3 || len(restored.pairs.pairs) != 3 {
+		t.Fatal("checkpoint replay did not restore three separate workspaces")
+	}
+	after := at.Add(time.Second)
+	for _, pair := range groups {
+		requireCollisionTransition(t, submit(pair[0], 2, after), nil, gen.Colliding, after, pair[0].id)
+	}
+
+	// Legacy checkpoint bytes cannot acquire authority when an asset is adopted.
+	adopted := groups[2][0].id
+	shard := &cfg.shards[configurationShard(adopted)]
+	setWorkspace(&shard.trackWorkspace, adopted, "workspace-a")
+	worker.restoreSite(restored)
+	if restored.samples[adopted] != nil || len(restored.pairs.pairs) != 2 || len(restored.byAsset[adopted]) != 0 {
+		t.Fatal("legacy collision state survived adoption into an owned workspace")
+	}
+}
+
+func TestCollisionPairRejectsDifferentWorkspaceSamples(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(1700000000, 0).UTC()
+	left := pairSample(t, "1c97b198-172a-4154-899a-e3502d24d605", 1, 0, at)
+	right := pairSample(t, "27cf029a-2888-42c2-9126-647ba9e6cd11", 1, 0, at)
+	left.WorkspaceId, right.WorkspaceId = "workspace-a", "workspace-b"
+	if _, events, _, err := evaluateCollisionPair(pairInput(left, right, right.TrackableId), nil, at); err == nil || len(events) != 0 {
+		t.Fatalf("mixed-workspace collision input was accepted: %v, %v", events, err)
+	}
+	value, err := proto.Marshal(&streampb.CollisionPairCheckpoint{Left: left, Right: right})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &collisionPairPartition{pairs: make(map[string]*collisionPair)}
+	if err := applyCollisionPairCheckpoint(state, &kgo.Record{Key: collisionPairKey(left, right), Value: value}); err == nil || len(state.pairs) != 0 {
+		t.Fatalf("mixed-workspace checkpoint was accepted: %v", err)
+	}
+}
+
 func pairSample(t *testing.T, id string, seq uint64, longitude float64, at time.Time) *streampb.CollisionSample {
 	t.Helper()
 	estimate := collisionTestEstimate(t, id, seq, longitude)

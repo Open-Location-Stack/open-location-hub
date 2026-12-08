@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
-
-	"github.com/dhconnelly/rtreego"
 	"sync"
 	"time"
 
+	"github.com/dhconnelly/rtreego"
 	"github.com/formation-res/open-location-hub/internal/config"
 	"github.com/formation-res/open-location-hub/internal/observability"
 	streampb "github.com/formation-res/open-location-hub/internal/stream/pb"
@@ -143,7 +143,7 @@ func isCollisionControl(record *kgo.Record) bool {
 const collisionSamplePrefix = "\x00sample:"
 
 type collisionSite struct {
-	tree    *rtreego.Rtree
+	trees   map[string]*rtreego.Rtree
 	samples map[string]*siteCollisionEntry
 	pairs   *collisionPairPartition
 	byAsset map[string]map[string]struct{}
@@ -158,14 +158,19 @@ func (e *siteCollisionEntry) Bounds() rtreego.Rect { return e.bounds }
 
 func newCollisionSite() *collisionSite {
 	return &collisionSite{
-		tree: rtreego.NewTree(3, 8, 32), samples: make(map[string]*siteCollisionEntry),
+		trees: make(map[string]*rtreego.Rtree), samples: make(map[string]*siteCollisionEntry),
 		pairs: &collisionPairPartition{pairs: make(map[string]*collisionPair)}, byAsset: make(map[string]map[string]struct{}),
 	}
 }
 
 func (s *collisionSite) setSample(asset string, sample *streampb.CollisionSample) {
 	if previous := s.samples[asset]; previous != nil {
-		s.tree.Delete(previous)
+		owner := previous.sample.WorkspaceId
+		tree := s.trees[owner]
+		tree.Delete(previous)
+		if sample == nil && tree.Size() == 0 {
+			delete(s.trees, owner)
+		}
 	}
 	if sample == nil {
 		delete(s.samples, asset)
@@ -174,13 +179,18 @@ func (s *collisionSite) setSample(asset string, sample *streampb.CollisionSample
 	reach := 1.02*(sample.RadiusMeters+sample.ExitToleranceMeters) + 1e-6
 	entry := &siteCollisionEntry{sample: sample, bounds: rtreego.Point(sample.EcefMeters).ToRect(reach)}
 	s.samples[asset] = entry
-	s.tree.Insert(entry)
+	tree := s.trees[sample.WorkspaceId]
+	if tree == nil {
+		tree = rtreego.NewTree(3, 8, 32)
+		s.trees[sample.WorkspaceId] = tree
+	}
+	tree.Insert(entry)
 }
 
 func (s *collisionSite) setPair(key string, pair *collisionPair) {
 	if previous := s.pairs.pairs[key]; previous != nil {
 		for _, pose := range []*collisionPose{previous.left, previous.right} {
-			asset := pose.sample.TrackableId
+			asset := sampleAssetKey(pose.sample)
 			delete(s.byAsset[asset], key)
 			if len(s.byAsset[asset]) == 0 {
 				delete(s.byAsset, asset)
@@ -196,12 +206,35 @@ func (s *collisionSite) setPair(key string, pair *collisionPair) {
 		return
 	}
 	for _, pose := range []*collisionPose{pair.left, pair.right} {
-		asset := pose.sample.TrackableId
+		asset := sampleAssetKey(pose.sample)
 		if s.byAsset[asset] == nil {
 			s.byAsset[asset] = make(map[string]struct{})
 		}
 		s.byAsset[asset][key] = struct{}{}
 	}
+}
+
+func (s *collisionSite) applySampleCheckpoint(record *kgo.Record, hubID string) error {
+	asset := strings.TrimPrefix(string(record.Key), collisionSamplePrefix)
+	if record.Value == nil {
+		s.setSample(asset, nil)
+		return nil
+	}
+	sample := new(streampb.CollisionSample)
+	if err := proto.Unmarshal(record.Value, sample); err != nil {
+		return err
+	}
+	if err := validateCollisionSample(sample); err != nil {
+		return err
+	}
+	if sampleAssetKey(sample) != asset || sample.OriginHubId != hubID ||
+		!sample.Eligible || len(sample.EcefMeters) != 3 || slices.ContainsFunc(sample.EcefMeters, func(value float64) bool {
+		return math.IsNaN(value) || math.IsInf(value, 0)
+	}) {
+		return fmt.Errorf("invalid collision sample checkpoint")
+	}
+	s.setSample(asset, sample)
+	return nil
 }
 
 func (w *CollisionProcessor) restorePartitions(ctx context.Context, offsets map[string]map[int32]kgo.Offset) (map[string]map[int32]kgo.Offset, error) {
@@ -226,20 +259,7 @@ func (w *CollisionProcessor) restorePartitions(ctx context.Context, offsets map[
 			frontiers[record.Partition] = frontier
 			return nil
 		case strings.HasPrefix(string(record.Key), collisionSamplePrefix):
-			asset := strings.TrimPrefix(string(record.Key), collisionSamplePrefix)
-			if record.Value == nil {
-				site.setSample(asset, nil)
-				return nil
-			}
-			sample := new(streampb.CollisionSample)
-			if err := proto.Unmarshal(record.Value, sample); err != nil {
-				return err
-			}
-			if sample.TrackableId != asset || sample.OriginHubId != w.watch.hubID || len(sample.EcefMeters) != 3 {
-				return fmt.Errorf("invalid collision sample checkpoint")
-			}
-			site.setSample(asset, sample)
-			return nil
+			return site.applySampleCheckpoint(record, w.watch.hubID)
 		default:
 			return applyCollisionPairCheckpoint(site.pairs, record)
 		}
@@ -265,16 +285,30 @@ func (w *CollisionProcessor) restorePartitions(ctx context.Context, offsets map[
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.restoreSite(site)
+	return offsets, nil
+}
+
+func (w *CollisionProcessor) restoreSite(site *collisionSite) {
 	w.site = site
+	cfg := w.watch.cache.Load()
+	w.deadlines = deadlineQueue[*collisionPair]{byKey: make(map[string]*deadlineItem[*collisionPair])}
 	w.sampleDeadlines = deadlineQueue[*streampb.CollisionSample]{byKey: make(map[string]*deadlineItem[*streampb.CollisionSample])}
 	for asset, entry := range site.samples {
+		if !cfg.allowsCollisionSample(entry.sample) {
+			site.setSample(asset, nil)
+			continue
+		}
 		w.sampleDeadlines.update(0, asset, timestampOrZero(entry.sample.ExpiresAtUnixNano), entry.sample)
 	}
 	for key, pair := range site.pairs.pairs {
+		if pair.left.sample.OriginHubId != w.watch.hubID || !cfg.allowsCollisionPair(pair) {
+			site.setPair(key, nil)
+			continue
+		}
 		site.setPair(key, pair)
 		w.updateDeadline(0, key, pair)
 	}
-	return offsets, nil
 }
 
 func (w *CollisionProcessor) dropPartitions(_ context.Context, _ *kgo.Client, revoked map[string][]int32) {
@@ -403,12 +437,19 @@ func (w *CollisionProcessor) processLocation(ctx context.Context, record *kgo.Re
 		if err := proto.Unmarshal(record.Value, sample); err != nil {
 			return nil, err
 		}
-		current := w.site.samples[sample.TrackableId]
+		if sample.OriginHubId != w.watch.hubID {
+			return nil, nil
+		}
+		asset := sampleAssetKey(sample)
+		if string(record.Key) != asset {
+			return nil, fmt.Errorf("misplaced collision sample deadline")
+		}
+		current := w.site.samples[asset]
 		if current == nil || !bytes.Equal(current.sample.EstimateId, sample.EstimateId) || current.sample.ExpiresAtUnixNano > record.Timestamp.UnixNano() {
 			return nil, nil
 		}
-		w.site.setSample(sample.TrackableId, nil)
-		return []*kgo.Record{{Topic: w.store.topic, Partition: 0, Key: []byte(collisionSamplePrefix + sample.TrackableId)}}, nil
+		w.site.setSample(asset, nil)
+		return []*kgo.Record{{Topic: w.store.topic, Partition: 0, Key: []byte(collisionSamplePrefix + asset)}}, nil
 	}
 	if hasStreamHeader(record, collisionDeadlineHeader) {
 		input := new(streampb.CollisionPairInput)
@@ -418,7 +459,16 @@ func (w *CollisionProcessor) processLocation(ctx context.Context, record *kgo.Re
 		if input.DeadlineAtUnixNano <= 0 {
 			return nil, fmt.Errorf("invalid collision deadline")
 		}
-		return w.applyPair(record, input, string(record.Key), changes)
+		if err := validatePairSamples(input.Left, input.Right); err != nil {
+			return nil, err
+		}
+		if input.Left.OriginHubId != w.watch.hubID {
+			return nil, nil
+		}
+		if !bytes.Equal(record.Key, collisionPairKey(input.Left, input.Right)) {
+			return nil, fmt.Errorf("misplaced collision pair deadline")
+		}
+		return w.applyPair(record, input, string(record.Key), changes, w.watch.cache.Load())
 	}
 	estimate := new(streampb.MotionEstimate)
 	if err := proto.Unmarshal(record.Value, estimate); err != nil {
@@ -430,13 +480,16 @@ func (w *CollisionProcessor) processLocation(ctx context.Context, record *kgo.Re
 	if string(record.Key) != trackableStreamKey(estimate.OriginHubId, estimate.TrackableId) || len(estimate.EventId) != 32 || estimate.Sequence == 0 {
 		return nil, fmt.Errorf("invalid collision estimate identity")
 	}
-	asset := estimate.TrackableId
+	asset := collisionAssetKey(estimate.GetWorkspaceId(), estimate.TrackableId)
 	if previous := w.site.samples[asset]; previous != nil && previous.sample.Sequence >= estimate.Sequence {
 		return nil, nil
 	}
-	cfg := w.watch.cache.Load()
-	sample, err := localCollisionSample(ctx, estimate, cfg, w.providers, record.Timestamp, w.ttl)
+	cfg, err := w.watch.snapshotAtLeast(ctx, estimate.GetConfigurationRevision(), time.Now().Add(5*time.Second))
 	if err != nil {
+		return nil, err
+	}
+	sample, allowed, err := localCollisionSample(ctx, estimate, cfg, w.providers, record.Timestamp, w.ttl)
+	if err != nil || !allowed {
 		return nil, err
 	}
 	previous := w.site.samples[asset]
@@ -463,7 +516,7 @@ func (w *CollisionProcessor) processLocation(ctx context.Context, record *kgo.Re
 	for key := range w.site.byAsset[asset] {
 		pair := w.site.pairs.pairs[key]
 		other := pair.left.sample
-		if other.TrackableId == asset {
+		if other.TrackableId == estimate.TrackableId {
 			other = pair.right.sample
 		}
 		matches[other.TrackableId] = other
@@ -476,6 +529,12 @@ func (w *CollisionProcessor) processLocation(ctx context.Context, record *kgo.Re
 			}
 			key := string(collisionPairKey(left, right))
 			pair := w.site.pairs.pairs[key]
+			if !cfg.allowsCollisionPair(pair) {
+				if _, err := w.savePair(key, nil, nil, changes); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			next, transitions, _, err := pair.expire(maxTime(pair.evaluatedAt, record.Timestamp))
 			if err != nil {
 				return nil, err
@@ -489,20 +548,23 @@ func (w *CollisionProcessor) processLocation(ctx context.Context, record *kgo.Re
 		return records, nil
 	}
 	bounds := w.site.samples[asset].bounds
-	for _, entry := range w.site.tree.SearchIntersect(bounds) {
+	for _, entry := range w.site.trees[sample.WorkspaceId].SearchIntersect(bounds) {
 		other := entry.(*siteCollisionEntry).sample
-		if other.TrackableId != asset && other.ExpiresAtUnixNano > sample.ProcessedAtUnixNano {
+		if other.TrackableId != estimate.TrackableId && other.ExpiresAtUnixNano > sample.ProcessedAtUnixNano {
 			matches[other.TrackableId] = other
 		}
 	}
 	for _, otherID := range slices.Sorted(maps.Keys(matches)) {
 		left, right := sample, matches[otherID]
+		if right.ConfigurationRevision != cfg.revision && !cfg.allowsCollisionSample(right) {
+			continue
+		}
 		if left.TrackableId > right.TrackableId {
 			left, right = right, left
 		}
-		input := &streampb.CollisionPairInput{Left: left, Right: right, UpdatedTrackableId: asset}
+		input := &streampb.CollisionPairInput{Left: left, Right: right, UpdatedTrackableId: estimate.TrackableId}
 		key := string(collisionPairKey(left, right))
-		events, err := w.applyPair(record, input, key, changes)
+		events, err := w.applyPair(record, input, key, changes, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -518,13 +580,17 @@ func maxTime(a, b time.Time) time.Time {
 	return b
 }
 
-func (w *CollisionProcessor) applyPair(record *kgo.Record, input *streampb.CollisionPairInput, key string, changes map[string]*collisionPair) ([]*kgo.Record, error) {
-	pair := w.site.pairs.pairs[key]
+func (w *CollisionProcessor) applyPair(record *kgo.Record, input *streampb.CollisionPairInput, key string, changes map[string]*collisionPair, cfg *locatingConfiguration) ([]*kgo.Record, error) {
+	previous := w.site.pairs.pairs[key]
+	pair := previous
+	if pair != nil && !cfg.allowsCollisionPair(pair) {
+		pair = nil
+	}
 	next, transitions, _, err := evaluateCollisionPair(input, pair, record.Timestamp)
 	if err != nil {
 		return nil, err
 	}
-	if next == pair {
+	if next == previous {
 		return nil, nil
 	}
 	return w.savePair(key, next, transitions, changes)
