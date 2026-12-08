@@ -323,6 +323,14 @@ func (s *Service) emitMetadataChange(change MetadataChange) {
 	s.bus.Emit(event)
 }
 
+func (s *Service) emitMetadataDelete(kind, id string, owner pgtype.Text) {
+	change := MetadataChange{ID: id, Type: kind, Operation: metadataOperationDelete, Timestamp: s.now().UTC()}
+	if owner.Valid {
+		change.deletedWorkspace = owner.String
+	}
+	s.emitMetadataChange(change)
+}
+
 // ListZones returns zones visible to the caller's workspace, if bound.
 func (s *Service) ListZones(ctx context.Context) ([]gen.Zone, error) {
 	var items []sqlcgen.Zone
@@ -439,30 +447,25 @@ func (s *Service) UpdateZone(ctx context.Context, id openapi_types.UUID, body js
 
 // DeleteZone removes a zone visible to the caller's workspace, if bound.
 func (s *Service) DeleteZone(ctx context.Context, id openapi_types.UUID) error {
-	var rows int64
+	var owner pgtype.Text
 	var err error
 	workspace := geometryWorkspaceID(ctx)
 	if workspace.Valid {
-		rows, err = s.queries.DeleteWorkspaceZone(ctx, sqlcgen.DeleteWorkspaceZoneParams{WorkspaceID: workspace, ID: uuidParam(id)})
+		owner, err = s.queries.DeleteWorkspaceZone(ctx, sqlcgen.DeleteWorkspaceZoneParams{WorkspaceID: workspace, ID: uuidParam(id)})
 	} else {
-		rows, err = s.queries.DeleteZone(ctx, uuidParam(id))
+		owner, err = s.queries.DeleteZone(ctx, uuidParam(id))
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound("zone not found")
 	}
 	if err != nil {
 		return geometryWriteError(workspace, err)
-	}
-	if rows == 0 {
-		return notFound("zone not found")
 	}
 	if cache := s.metadataCache(); cache != nil {
 		cache.DeleteZone(id)
 	}
 	s.invalidateZoneTransform(id.String())
-	s.emitMetadataChange(MetadataChange{
-		ID:        id.String(),
-		Type:      metadataTypeZone,
-		Operation: metadataOperationDelete,
-		Timestamp: s.now().UTC(),
-	})
+	s.emitMetadataDelete(metadataTypeZone, id.String(), owner)
 	return nil
 }
 
@@ -727,32 +730,27 @@ func (s *Service) UpdateProvider(ctx context.Context, id string, body gen.Locati
 
 // DeleteProvider removes a location provider by identifier.
 func (s *Service) DeleteProvider(ctx context.Context, id string) error {
-	var rows int64
+	var owner pgtype.Text
 	var err error
 	if workspace, scoped := workspaceProviderID(ctx); scoped {
 		if id != workspace {
 			return notFound("provider not found")
 		}
-		rows, err = s.queries.DeleteWorkspaceProvider(ctx, workspace)
+		owner, err = s.queries.DeleteWorkspaceProvider(ctx, workspace)
 	} else {
-		rows, err = s.queries.DeleteProvider(ctx, id)
+		owner, err = s.queries.DeleteProvider(ctx, id)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound("provider not found")
 	}
 	if err != nil {
 		return translateDBError(err)
-	}
-	if rows == 0 {
-		return notFound("provider not found")
 	}
 	if cache := s.metadataCache(); cache != nil {
 		cache.DeleteProvider(id)
 	}
 	s.deleteProviderState(ctx, id)
-	s.emitMetadataChange(MetadataChange{
-		ID:        id,
-		Type:      metadataTypeLocationProvider,
-		Operation: metadataOperationDelete,
-		Timestamp: s.now().UTC(),
-	})
+	s.emitMetadataDelete(metadataTypeLocationProvider, id, owner)
 	return nil
 }
 
@@ -967,18 +965,18 @@ func (s *Service) UpdateTrackable(ctx context.Context, id openapi_types.UUID, bo
 
 // DeleteTrackable removes a trackable by identifier.
 func (s *Service) DeleteTrackable(ctx context.Context, id openapi_types.UUID) error {
-	var rows int64
+	var owner pgtype.Text
 	var err error
 	if workspace := trackableWorkspace(ctx); workspace.Valid {
-		rows, err = s.queries.DeleteWorkspaceTrackable(ctx, sqlcgen.DeleteWorkspaceTrackableParams{ID: uuidParam(id), WorkspaceID: workspace})
+		owner, err = s.queries.DeleteWorkspaceTrackable(ctx, sqlcgen.DeleteWorkspaceTrackableParams{ID: uuidParam(id), WorkspaceID: workspace})
 	} else {
-		rows, err = s.queries.DeleteTrackable(ctx, uuidParam(id))
+		owner, err = s.queries.DeleteTrackable(ctx, uuidParam(id))
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound("trackable not found")
 	}
 	if err != nil {
 		return translateDBError(err)
-	}
-	if rows == 0 {
-		return notFound("trackable not found")
 	}
 	if cache := s.metadataCache(); cache != nil {
 		cache.DeleteTrackable(id)
@@ -987,12 +985,7 @@ func (s *Service) DeleteTrackable(ctx context.Context, id openapi_types.UUID) er
 	lock.Lock()
 	s.clearTrackableRuntime(id.String())
 	lock.Unlock()
-	s.emitMetadataChange(MetadataChange{
-		ID:        id.String(),
-		Type:      metadataTypeTrackable,
-		Operation: metadataOperationDelete,
-		Timestamp: s.now().UTC(),
-	})
+	s.emitMetadataDelete(metadataTypeTrackable, id.String(), owner)
 	return nil
 }
 
@@ -1228,29 +1221,24 @@ func (s *Service) UpdateFence(ctx context.Context, id openapi_types.UUID, body j
 
 // DeleteFence removes a fence visible to the caller's workspace, if bound.
 func (s *Service) DeleteFence(ctx context.Context, id openapi_types.UUID) error {
-	var rows int64
+	var owner pgtype.Text
 	var err error
 	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
-		rows, err = s.queries.DeleteWorkspaceFence(ctx, sqlcgen.DeleteWorkspaceFenceParams{WorkspaceID: workspace, ID: uuidParam(id)})
+		owner, err = s.queries.DeleteWorkspaceFence(ctx, sqlcgen.DeleteWorkspaceFenceParams{WorkspaceID: workspace, ID: uuidParam(id)})
 	} else {
-		rows, err = s.queries.DeleteFence(ctx, uuidParam(id))
+		owner, err = s.queries.DeleteFence(ctx, uuidParam(id))
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound("fence not found")
 	}
 	if err != nil {
 		return translateDBError(err)
-	}
-	if rows == 0 {
-		return notFound("fence not found")
 	}
 	if cache := s.metadataCache(); cache != nil {
 		cache.DeleteFence(id)
 	}
 	s.clearFenceRuntime(id.String())
-	s.emitMetadataChange(MetadataChange{
-		ID:        id.String(),
-		Type:      metadataTypeFence,
-		Operation: metadataOperationDelete,
-		Timestamp: s.now().UTC(),
-	})
+	s.emitMetadataDelete(metadataTypeFence, id.String(), owner)
 	return nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/formation-res/open-location-hub/internal/auth"
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/hub"
 	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
@@ -23,7 +24,13 @@ func TestWorkspaceWebSocketRejectsForeignFiltersAndDeliversOnlyOwnedEvents(t *te
 	t.Parallel()
 	cfg, authenticator, registry, token, operatorToken := ingressScopeAuth(t)
 	ownZone, ownFence, foreignID := uuid.New(), uuid.New(), uuid.New()
-	service, err := hub.NewWithContext(t.Context(), zap.NewNop(), liveWorkspaceQueries{zone: ownZone, fence: ownFence}, nil, hub.Config{})
+	operatorZone, legacyZone := uuid.New(), uuid.New()
+	bus := hub.NewEventBus()
+	events, unsubscribe := bus.Subscribe(8)
+	defer unsubscribe()
+	service, err := hub.NewWithContext(t.Context(), zap.NewNop(), liveWorkspaceQueries{
+		zone: ownZone, fence: ownFence, operatorZone: operatorZone, foreignZone: foreignID, legacyZone: legacyZone,
+	}, bus, hub.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +65,14 @@ func TestWorkspaceWebSocketRejectsForeignFiltersAndDeliversOnlyOwnedEvents(t *te
 		}
 	}
 	topics := []string{topicLocationUpdates, topicTrackableMotions, topicFenceEvents, topicMetadataChanges, topicProximityUpdates}
+	var workspaceMetadataID int
 	for _, topic := range topics {
-		if ack := subscribe(token, topic, map[string]any{}); ack.Event != "subscribed" {
+		ack := subscribe(token, topic, map[string]any{})
+		if ack.Event != "subscribed" || ack.SubscriptionID == nil {
 			t.Fatalf("subscribe to %s: %+v", topic, ack)
+		}
+		if topic == topicMetadataChanges {
+			workspaceMetadataID = *ack.SubscriptionID
 		}
 	}
 	location := testLocation(t)
@@ -104,12 +116,54 @@ func TestWorkspaceWebSocketRejectsForeignFiltersAndDeliversOnlyOwnedEvents(t *te
 		seen[msg.Topic] = true
 	}
 
-	if ack := subscribe(operatorToken, topicMetadataChanges, map[string]any{"id": foreignID.String()}); ack.Event != "subscribed" {
+	ack := subscribe(operatorToken, topicMetadataChanges, map[string]any{"id": foreignID.String()})
+	if ack.Event != "subscribed" || ack.SubscriptionID == nil {
 		t.Fatalf("operator capability was narrowed: %+v", ack)
 	}
-	h.broadcastBatch([]hub.Event{{Kind: hub.EventMetadataChange, Payload: hub.MetadataChange{ID: foreignID.String(), Type: "zone", Operation: "delete"}}})
-	if msg := readWS(t, client); msg.Topic != topicMetadataChanges || !strings.Contains(string(msg.Payload), foreignID.String()) {
-		t.Fatalf("operator did not receive metadata delete: %+v", msg)
+	var deleted []hub.Event
+	for _, removal := range []struct {
+		id    uuid.UUID
+		token string
+	}{
+		{ownZone, token}, {operatorZone, operatorToken}, {foreignID, operatorToken}, {legacyZone, operatorToken},
+	} {
+		principal, err := authenticator.Authenticate(t.Context(), removal.token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := service.DeleteZone(auth.WithPrincipal(t.Context(), principal), removal.id); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case event := <-events:
+			deleted = append(deleted, event)
+		case <-time.After(time.Second):
+			t.Fatalf("missing delete event for %s", removal.id)
+		}
+	}
+	h.broadcastBatch(deleted)
+	for range 2 {
+		msg := readWS(t, client)
+		if msg.Topic != topicMetadataChanges || msg.SubscriptionID == nil {
+			t.Fatalf("unexpected delete notification: %+v", msg)
+		}
+		raw := string(msg.Payload)
+		if strings.Contains(raw, "provider-a") || strings.Contains(raw, "provider-b") || !strings.Contains(raw, `"delete"`) {
+			t.Fatalf("missing delete or internal owner leaked: %s", raw)
+		}
+		switch *msg.SubscriptionID {
+		case workspaceMetadataID:
+			if !strings.Contains(raw, ownZone.String()) || !strings.Contains(raw, operatorZone.String()) ||
+				strings.Contains(raw, foreignID.String()) || strings.Contains(raw, legacyZone.String()) {
+				t.Fatalf("workspace received the wrong deletes: %s", raw)
+			}
+		case *ack.SubscriptionID:
+			if !strings.Contains(raw, foreignID.String()) {
+				t.Fatalf("operator did not receive foreign metadata delete: %s", raw)
+			}
+		default:
+			t.Fatalf("unexpected subscription: %d", *msg.SubscriptionID)
+		}
 	}
 }
 
@@ -151,7 +205,27 @@ func TestWorkspaceSubscriptionLifetimeAppliesToPendingFrames(t *testing.T) {
 
 type liveWorkspaceQueries struct {
 	emptyIngressMetadata
-	zone, fence uuid.UUID
+	zone, fence, operatorZone, foreignZone, legacyZone uuid.UUID
+}
+
+func (q liveWorkspaceQueries) DeleteWorkspaceZone(_ context.Context, args sqlcgen.DeleteWorkspaceZoneParams) (pgtype.Text, error) {
+	if uuid.UUID(args.ID.Bytes) != q.zone || args.WorkspaceID.String != "provider-a" {
+		return pgtype.Text{}, pgx.ErrNoRows
+	}
+	return pgtype.Text{String: "provider-a", Valid: true}, nil
+}
+
+func (q liveWorkspaceQueries) DeleteZone(_ context.Context, id pgtype.UUID) (pgtype.Text, error) {
+	switch uuid.UUID(id.Bytes) {
+	case q.operatorZone:
+		return pgtype.Text{String: "provider-a", Valid: true}, nil
+	case q.foreignZone:
+		return pgtype.Text{String: "provider-b", Valid: true}, nil
+	case q.legacyZone:
+		return pgtype.Text{}, nil
+	default:
+		return pgtype.Text{}, pgx.ErrNoRows
+	}
 }
 
 func (q liveWorkspaceQueries) GetWorkspaceProvider(_ context.Context, id string) (sqlcgen.Provider, error) {

@@ -109,7 +109,13 @@ type MetadataChange struct {
 	Operation string    `json:"operation"`
 	Timestamp time.Time `json:"timestamp"`
 
-	changeJSON json.RawMessage `json:"-"`
+	deletedWorkspace string          `json:"-"`
+	changeJSON       json.RawMessage `json:"-"`
+}
+
+// DeletedFromWorkspace reports whether the deleted database row carried this owner.
+func (e MetadataChange) DeletedFromWorkspace(workspace string) bool {
+	return e.Operation == metadataOperationDelete && workspace != "" && workspace == e.deletedWorkspace
 }
 
 type EventPayload interface {

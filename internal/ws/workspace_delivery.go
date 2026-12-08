@@ -193,12 +193,16 @@ func (c *workspaceChecks) eventVisible(sub *workspaceSubscription, event hub.Eve
 	case hub.FenceEventEnvelope:
 		return c.fenceVisible(sub, envelope)
 	case hub.MetadataChange:
-		// A delete carries no trusted owner and its former row may already
-		// be gone. A concurrent insert cannot authorize that delete.
+		if !workspaceMetadataType(envelope.Type) {
+			return false
+		}
+		if envelope.Operation == "delete" {
+			return envelope.DeletedFromWorkspace(sub.provider)
+		}
 		if envelope.Operation != "create" && envelope.Operation != "update" {
 			return false
 		}
-		return workspaceMetadataType(envelope.Type) && c.owns(sub, envelope.Type, envelope.ID)
+		return c.owns(sub, envelope.Type, envelope.ID)
 	}
 	return false
 }

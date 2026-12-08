@@ -152,69 +152,69 @@ func (q *Queries) CreateZone(ctx context.Context, arg CreateZoneParams) (Zone, e
 	return i, err
 }
 
-const deleteFence = `-- name: DeleteFence :execrows
+const deleteFence = `-- name: DeleteFence :one
 DELETE FROM fences
 WHERE id = $1
+RETURNING workspace_id
 `
 
-func (q *Queries) DeleteFence(ctx context.Context, id pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteFence, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteFence(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteFence, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
-const deleteProvider = `-- name: DeleteProvider :execrows
+const deleteProvider = `-- name: DeleteProvider :one
 DELETE FROM providers
 WHERE id = $1
+RETURNING workspace_id
 `
 
-func (q *Queries) DeleteProvider(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteProvider, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteProvider(ctx context.Context, id string) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteProvider, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
-const deleteTrackable = `-- name: DeleteTrackable :execrows
+const deleteTrackable = `-- name: DeleteTrackable :one
 DELETE FROM trackables
 WHERE id = $1
+RETURNING workspace_id
 `
 
-func (q *Queries) DeleteTrackable(ctx context.Context, id pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteTrackable, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteTrackable(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteTrackable, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
-const deleteWorkspaceProvider = `-- name: DeleteWorkspaceProvider :execrows
+const deleteWorkspaceProvider = `-- name: DeleteWorkspaceProvider :one
 DELETE FROM providers
 WHERE id = $1 AND workspace_id = $1
+RETURNING workspace_id
 `
 
-func (q *Queries) DeleteWorkspaceProvider(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteWorkspaceProvider, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteWorkspaceProvider(ctx context.Context, id string) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteWorkspaceProvider, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
-const deleteZone = `-- name: DeleteZone :execrows
+const deleteZone = `-- name: DeleteZone :one
 DELETE FROM zones
 WHERE id = $1
+RETURNING workspace_id
 `
 
-func (q *Queries) DeleteZone(ctx context.Context, id pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteZone, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteZone(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteZone, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
 const getFence = `-- name: GetFence :one

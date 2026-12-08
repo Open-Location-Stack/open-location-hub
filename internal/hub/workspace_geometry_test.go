@@ -125,9 +125,9 @@ func (q *workspaceGeometryTestQueries) UpdateWorkspaceZone(_ context.Context, ar
 	return sqlcgen.Zone{}, pgx.ErrNoRows
 }
 
-func (q *workspaceGeometryTestQueries) DeleteWorkspaceZone(_ context.Context, args sqlcgen.DeleteWorkspaceZoneParams) (int64, error) {
+func (q *workspaceGeometryTestQueries) DeleteWorkspaceZone(_ context.Context, args sqlcgen.DeleteWorkspaceZoneParams) (pgtype.Text, error) {
 	q.requireWorkspace(args.WorkspaceID)
-	return 0, nil
+	return pgtype.Text{}, pgx.ErrNoRows
 }
 
 func (q *workspaceGeometryTestQueries) ResolveWorkspaceZoneID(_ context.Context, args sqlcgen.ResolveWorkspaceZoneIDParams) (pgtype.UUID, error) {
@@ -177,9 +177,9 @@ func (q *workspaceGeometryTestQueries) ListWorkspaceFences(_ context.Context, wo
 	return nil, nil
 }
 
-func (q *workspaceGeometryTestQueries) DeleteWorkspaceFence(_ context.Context, args sqlcgen.DeleteWorkspaceFenceParams) (int64, error) {
+func (q *workspaceGeometryTestQueries) DeleteWorkspaceFence(_ context.Context, args sqlcgen.DeleteWorkspaceFenceParams) (pgtype.Text, error) {
 	q.requireWorkspace(args.WorkspaceID)
-	return 0, nil
+	return pgtype.Text{}, pgx.ErrNoRows
 }
 
 func (q *workspaceGeometryTestQueries) requireCanonicalFence(payload []byte) {

@@ -11,9 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteWorkspaceFence = `-- name: DeleteWorkspaceFence :execrows
+const deleteWorkspaceFence = `-- name: DeleteWorkspaceFence :one
 DELETE FROM fences
 WHERE workspace_id = $1 AND id = $2
+RETURNING workspace_id
 `
 
 type DeleteWorkspaceFenceParams struct {
@@ -21,17 +22,17 @@ type DeleteWorkspaceFenceParams struct {
 	ID          pgtype.UUID
 }
 
-func (q *Queries) DeleteWorkspaceFence(ctx context.Context, arg DeleteWorkspaceFenceParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteWorkspaceFence, arg.WorkspaceID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteWorkspaceFence(ctx context.Context, arg DeleteWorkspaceFenceParams) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteWorkspaceFence, arg.WorkspaceID, arg.ID)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
-const deleteWorkspaceZone = `-- name: DeleteWorkspaceZone :execrows
+const deleteWorkspaceZone = `-- name: DeleteWorkspaceZone :one
 DELETE FROM zones
 WHERE workspace_id = $1 AND id = $2
+RETURNING workspace_id
 `
 
 type DeleteWorkspaceZoneParams struct {
@@ -39,12 +40,11 @@ type DeleteWorkspaceZoneParams struct {
 	ID          pgtype.UUID
 }
 
-func (q *Queries) DeleteWorkspaceZone(ctx context.Context, arg DeleteWorkspaceZoneParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteWorkspaceZone, arg.WorkspaceID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteWorkspaceZone(ctx context.Context, arg DeleteWorkspaceZoneParams) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteWorkspaceZone, arg.WorkspaceID, arg.ID)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
 const getFenceWorkspace = `-- name: GetFenceWorkspace :one

@@ -177,19 +177,19 @@ func (*fakeQueries) CreateZone(context.Context, sqlcgen.CreateZoneParams) (sqlcg
 	panic("unexpected call")
 }
 
-func (*fakeQueries) DeleteFence(context.Context, pgtype.UUID) (int64, error) {
+func (*fakeQueries) DeleteFence(context.Context, pgtype.UUID) (pgtype.Text, error) {
 	panic("unexpected call")
 }
 
-func (*fakeQueries) DeleteProvider(context.Context, string) (int64, error) {
+func (*fakeQueries) DeleteProvider(context.Context, string) (pgtype.Text, error) {
 	panic("unexpected call")
 }
 
-func (*fakeQueries) DeleteTrackable(context.Context, pgtype.UUID) (int64, error) {
+func (*fakeQueries) DeleteTrackable(context.Context, pgtype.UUID) (pgtype.Text, error) {
 	panic("unexpected call")
 }
 
-func (*fakeQueries) DeleteZone(context.Context, pgtype.UUID) (int64, error) {
+func (*fakeQueries) DeleteZone(context.Context, pgtype.UUID) (pgtype.Text, error) {
 	panic("unexpected call")
 }
 

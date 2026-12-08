@@ -16,9 +16,10 @@ SET type = sqlc.arg(type),
 WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id)
 RETURNING *;
 
--- name: DeleteWorkspaceZone :execrows
+-- name: DeleteWorkspaceZone :one
 DELETE FROM zones
-WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id);
+WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id)
+RETURNING workspace_id;
 
 -- name: ResolveWorkspaceZoneID :one
 SELECT id FROM zones
@@ -48,6 +49,7 @@ SET name = sqlc.narg(name),
 WHERE workspace_id IS NOT DISTINCT FROM sqlc.narg(workspace_id) AND id = sqlc.arg(id)
 RETURNING *;
 
--- name: DeleteWorkspaceFence :execrows
+-- name: DeleteWorkspaceFence :one
 DELETE FROM fences
-WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id);
+WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id)
+RETURNING workspace_id;

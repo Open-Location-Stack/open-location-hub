@@ -89,9 +89,10 @@ Each workspace subscription binds to the verified token and expires with it.
 The Hub checks the provider, any referenced trackables and fences, and local
 source zones before projection and queueing. Foreign resource filters and
 unresolved ownership fail closed. Workspace clients receive verified metadata
-creates and updates. Metadata deletes need an authoritative tombstone owner
-before they can be delivered to workspace clients. Workspace collision
-subscriptions require a verified mapping for every participant.
+creates and updates, and deletes when the Hub captured the deleted row's owner
+in the delete statement. Deletes found by cache reconciliation carry no such
+owner. Workspace collision subscriptions require a verified mapping for every
+participant.
 
 ## Required for shared hosting
 

@@ -11,9 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteWorkspaceTrackable = `-- name: DeleteWorkspaceTrackable :execrows
+const deleteWorkspaceTrackable = `-- name: DeleteWorkspaceTrackable :one
 DELETE FROM trackables
 WHERE id = $1 AND workspace_id = $2
+RETURNING workspace_id
 `
 
 type DeleteWorkspaceTrackableParams struct {
@@ -21,12 +22,11 @@ type DeleteWorkspaceTrackableParams struct {
 	WorkspaceID pgtype.Text
 }
 
-func (q *Queries) DeleteWorkspaceTrackable(ctx context.Context, arg DeleteWorkspaceTrackableParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteWorkspaceTrackable, arg.ID, arg.WorkspaceID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteWorkspaceTrackable(ctx context.Context, arg DeleteWorkspaceTrackableParams) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteWorkspaceTrackable, arg.ID, arg.WorkspaceID)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
 const getWorkspaceTrackable = `-- name: GetWorkspaceTrackable :one

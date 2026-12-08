@@ -214,6 +214,58 @@ func TestDexProviderIsolation(t *testing.T) {
 			t.Error("A's metadata subscription received B's zone notification")
 		}
 	})
+	t.Run("metadata_delete_subscription_only_receives_its_workspace", func(t *testing.T) {
+		createZone := func(token, name string) string {
+			t.Helper()
+			status, body := a.call(t, http.MethodPost, "/v2/zones", token,
+				map[string]any{"type": "rfid", "position": pointPayload(13, 52), "name": name})
+			var zone struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(body, &zone); err != nil || status != http.StatusCreated || zone.ID == "" {
+				t.Fatalf("create disposable zone %s: status=%d body=%s error=%v", name, status, body, err)
+			}
+			return zone.ID
+		}
+		own := createZone(suite.readerToken, "delete-notification-a")
+		foreign := createZone(suite.ownerToken, "delete-notification-b")
+		conn := a.subscribe(t, "metadata_changes", map[string]any{"type": "zone", "operation": "delete"})
+		a.status(t, http.MethodDelete, "/v2/zones/"+foreign, suite.adminToken, nil, http.StatusNoContent)
+		a.status(t, http.MethodDelete, "/v2/zones/"+own, suite.adminToken, nil, http.StatusNoContent)
+		if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		seenOwn := false
+		for {
+			var msg wsMessage
+			if err := conn.ReadJSON(&msg); err != nil {
+				var timeout net.Error
+				if errors.As(err, &timeout) && timeout.Timeout() {
+					break
+				}
+				t.Fatalf("read metadata delete: %v", err)
+			}
+			var changes []struct {
+				ID        string `json:"id"`
+				Operation string `json:"operation"`
+			}
+			if msg.Event != "message" || msg.Topic != "metadata_changes" {
+				continue
+			}
+			if err := json.Unmarshal(msg.Payload, &changes); err != nil {
+				t.Fatal(err)
+			}
+			for _, change := range changes {
+				if change.ID == foreign {
+					t.Fatal("foreign workspace deletion was delivered")
+				}
+				seenOwn = seenOwn || change.ID == own && change.Operation == "delete"
+			}
+		}
+		if !seenOwn {
+			t.Fatal("same-workspace operator deletion was not delivered")
+		}
+	})
 	t.Run("spatial_processing_does_not_use_foreign_fences", func(t *testing.T) {
 		a.status(t, http.MethodDelete, "/v2/providers/locations", suite.adminToken, nil, http.StatusNoContent)
 		a.status(t, http.MethodPut, "/v2/providers/"+auditProviderA+"/location", suite.readerToken, auditLocation(auditProviderA, auditZoneA, t.Name()), http.StatusNoContent)

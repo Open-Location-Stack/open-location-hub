@@ -1994,16 +1994,16 @@ type fakeQueries struct {
 	listZonesFn       func(context.Context) ([]sqlcgen.Zone, error)
 	createZoneFn      func(context.Context, sqlcgen.CreateZoneParams) (sqlcgen.Zone, error)
 	updateZoneFn      func(context.Context, sqlcgen.UpdateZoneParams) (sqlcgen.Zone, error)
-	deleteZoneFn      func(context.Context, pgtype.UUID) (int64, error)
+	deleteZoneFn      func(context.Context, pgtype.UUID) (pgtype.Text, error)
 	createFenceFn     func(context.Context, sqlcgen.CreateFenceParams) (sqlcgen.Fence, error)
 	updateFenceFn     func(context.Context, sqlcgen.UpdateFenceParams) (sqlcgen.Fence, error)
-	deleteFenceFn     func(context.Context, pgtype.UUID) (int64, error)
+	deleteFenceFn     func(context.Context, pgtype.UUID) (pgtype.Text, error)
 	createTrackableFn func(context.Context, sqlcgen.CreateTrackableParams) (sqlcgen.Trackable, error)
 	updateTrackableFn func(context.Context, sqlcgen.UpdateTrackableParams) (sqlcgen.Trackable, error)
-	deleteTrackableFn func(context.Context, pgtype.UUID) (int64, error)
+	deleteTrackableFn func(context.Context, pgtype.UUID) (pgtype.Text, error)
 	createProviderFn  func(context.Context, sqlcgen.CreateProviderParams) (sqlcgen.Provider, error)
 	updateProviderFn  func(context.Context, sqlcgen.UpdateProviderParams) (sqlcgen.Provider, error)
-	deleteProviderFn  func(context.Context, string) (int64, error)
+	deleteProviderFn  func(context.Context, string) (pgtype.Text, error)
 }
 
 func (f fakeQueries) CreateFence(ctx context.Context, params sqlcgen.CreateFenceParams) (sqlcgen.Fence, error) {
@@ -2041,28 +2041,28 @@ func (f fakeQueries) CreateZone(ctx context.Context, params sqlcgen.CreateZonePa
 	panic("unexpected call")
 }
 
-func (f fakeQueries) DeleteFence(ctx context.Context, id pgtype.UUID) (int64, error) {
+func (f fakeQueries) DeleteFence(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
 	if f.deleteFenceFn != nil {
 		return f.deleteFenceFn(ctx, id)
 	}
 	panic("unexpected call")
 }
 
-func (f fakeQueries) DeleteProvider(ctx context.Context, id string) (int64, error) {
+func (f fakeQueries) DeleteProvider(ctx context.Context, id string) (pgtype.Text, error) {
 	if f.deleteProviderFn != nil {
 		return f.deleteProviderFn(ctx, id)
 	}
 	panic("unexpected call")
 }
 
-func (f fakeQueries) DeleteTrackable(ctx context.Context, id pgtype.UUID) (int64, error) {
+func (f fakeQueries) DeleteTrackable(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
 	if f.deleteTrackableFn != nil {
 		return f.deleteTrackableFn(ctx, id)
 	}
 	panic("unexpected call")
 }
 
-func (f fakeQueries) DeleteZone(ctx context.Context, id pgtype.UUID) (int64, error) {
+func (f fakeQueries) DeleteZone(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
 	if f.deleteZoneFn != nil {
 		return f.deleteZoneFn(ctx, id)
 	}

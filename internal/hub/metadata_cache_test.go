@@ -422,8 +422,8 @@ func TestZoneCRUDEmitsMetadataChanges(t *testing.T) {
 			payload, _ := json.Marshal(updated)
 			return sqlcgen.Zone{Payload: payload}, nil
 		},
-		deleteZoneFn: func(context.Context, pgtype.UUID) (int64, error) {
-			return 1, nil
+		deleteZoneFn: func(context.Context, pgtype.UUID) (pgtype.Text, error) {
+			return pgtype.Text{}, nil
 		},
 	}, bus, Config{
 		LocationTTL:               time.Minute,

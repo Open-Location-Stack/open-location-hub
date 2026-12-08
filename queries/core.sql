@@ -22,9 +22,10 @@ SET type = $2,
 WHERE id = $1
 RETURNING id, type, foreign_id, payload, created_at, updated_at, workspace_id;
 
--- name: DeleteZone :execrows
+-- name: DeleteZone :one
 DELETE FROM zones
-WHERE id = $1;
+WHERE id = $1
+RETURNING workspace_id;
 
 -- name: CreateProvider :one
 INSERT INTO providers (id, type, name, payload, workspace_id)
@@ -67,13 +68,15 @@ SET type = $2,
 WHERE id = $1 AND workspace_id = $1
 RETURNING id, type, name, payload, created_at, updated_at, workspace_id;
 
--- name: DeleteProvider :execrows
+-- name: DeleteProvider :one
 DELETE FROM providers
-WHERE id = $1;
+WHERE id = $1
+RETURNING workspace_id;
 
--- name: DeleteWorkspaceProvider :execrows
+-- name: DeleteWorkspaceProvider :one
 DELETE FROM providers
-WHERE id = $1 AND workspace_id = $1;
+WHERE id = $1 AND workspace_id = $1
+RETURNING workspace_id;
 
 -- name: CreateTrackable :one
 INSERT INTO trackables (id, type, name, payload, workspace_id)
@@ -99,9 +102,10 @@ SET type = $2,
 WHERE id = $1
 RETURNING id, type, name, payload, created_at, updated_at, workspace_id;
 
--- name: DeleteTrackable :execrows
+-- name: DeleteTrackable :one
 DELETE FROM trackables
-WHERE id = $1;
+WHERE id = $1
+RETURNING workspace_id;
 
 -- name: CreateFence :one
 INSERT INTO fences (id, name, foreign_id, payload, workspace_id)
@@ -127,6 +131,7 @@ SET name = $2,
 WHERE id = $1
 RETURNING id, name, foreign_id, payload, created_at, updated_at, workspace_id, zone_ref;
 
--- name: DeleteFence :execrows
+-- name: DeleteFence :one
 DELETE FROM fences
-WHERE id = $1;
+WHERE id = $1
+RETURNING workspace_id;
