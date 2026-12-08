@@ -107,10 +107,12 @@ func shutdownIntegrationSuite() error {
 }
 
 func startIntegrationSuite() (*integrationSuite, error) {
-	return startIntegrationSuiteWithPermissions(filepath.Join(repoRoot(), "config/auth/permissions.yaml"), "")
+	return startIntegrationSuiteWithPermissions(filepath.Join(repoRoot(), "config/auth/permissions.yaml"), "", nil)
 }
 
-func startIntegrationSuiteWithPermissions(permissionsPath, explicitTrackableProviders string) (*integrationSuite, error) {
+func startIntegrationSuiteWithPermissions(permissionsPath, explicitTrackableProviders string,
+	prepareHub func(*integrationSuite, *testcontainers.ContainerRequest) error,
+) (_ *integrationSuite, err error) {
 	ctx := context.Background()
 
 	network, err := tcnetwork.New(ctx)
@@ -256,6 +258,14 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()`},
 			WithPort("8080/tcp").
 			WithStartupTimeout(90 * time.Second),
 	}
+	if prepareHub != nil {
+		if err = suite.fetchDexTokens(); err != nil {
+			return nil, err
+		}
+		if err = prepareHub(suite, &appReq); err != nil {
+			return nil, fmt.Errorf("prepare integration Hub fixture: %w", err)
+		}
+	}
 	imageRef, imageErr := sharedHubImageFromRepoRoot()
 	if imageErr != nil {
 		return nil, fmt.Errorf("docker/app unavailable: %w", imageErr)
@@ -274,20 +284,31 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()`},
 	if err != nil {
 		return nil, err
 	}
-	suite.adminToken, err = fetchDexIDTokenNoTest(ctx, suite.dex, "admin@example.com", "testpass123")
-	if err != nil {
-		return nil, err
-	}
-	suite.readerToken, err = fetchDexIDTokenNoTest(ctx, suite.dex, "reader@example.com", "testpass123")
-	if err != nil {
-		return nil, err
-	}
-	suite.ownerToken, err = fetchDexIDTokenNoTest(ctx, suite.dex, "owner@example.com", "testpass123")
-	if err != nil {
-		return nil, err
+	if prepareHub == nil {
+		if err = suite.fetchDexTokens(); err != nil {
+			return nil, err
+		}
 	}
 
 	return suite, nil
+}
+
+func (suite *integrationSuite) fetchDexTokens() error {
+	for _, identity := range []struct {
+		email  string
+		output *string
+	}{
+		{"admin@example.com", &suite.adminToken},
+		{"reader@example.com", &suite.readerToken},
+		{"owner@example.com", &suite.ownerToken},
+	} {
+		token, err := fetchDexIDTokenNoTest(suite.ctx, suite.dex, identity.email, "testpass123")
+		if err != nil {
+			return fmt.Errorf("fetch Dex token for %s: %w", identity.email, err)
+		}
+		*identity.output = token
+	}
+	return nil
 }
 
 func shutdownPartialSuite(suite *integrationSuite) error {

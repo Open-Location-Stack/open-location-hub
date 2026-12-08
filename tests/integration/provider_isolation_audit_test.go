@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,11 +12,18 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 const (
@@ -32,7 +41,9 @@ const (
 // implemented. Run it with just test-provider-isolation. Every failed subtest is
 // an unmet isolation requirement; normal CI excludes this explicitly tagged file.
 func TestDexProviderIsolation(t *testing.T) {
-	suite, err := startIntegrationSuiteWithPermissions(filepath.Join(repoRoot(), "tests/integration/testdata/provider-isolation-permissions.yaml"), auditProviderA)
+	suite, err := startIntegrationSuiteWithPermissions(
+		filepath.Join(repoRoot(), "tests/integration/testdata/provider-isolation-permissions.yaml"), auditProviderA+","+auditProviderB, prepareProviderIsolationFixture,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +53,6 @@ func TestDexProviderIsolation(t *testing.T) {
 		}
 	})
 	a := &providerIsolationAudit{suite: suite}
-	a.seed(t)
 
 	t.Run("own_provider_reads", func(t *testing.T) {
 		for _, identity := range []struct{ provider, token string }{{auditProviderA, suite.readerToken}, {auditProviderB, suite.ownerToken}} {
@@ -119,6 +129,9 @@ func TestDexProviderIsolation(t *testing.T) {
 		}}, http.StatusForbidden)
 	})
 	t.Run("collections_do_not_reveal_foreign_resources", func(t *testing.T) {
+		// A foreign location must exist for its absence from A's collection to prove scope.
+		a.status(t, http.MethodPut, "/v2/providers/"+auditProviderB+"/location", suite.ownerToken, auditLocation(auditProviderB, auditZoneB, t.Name()), http.StatusNoContent)
+		a.status(t, http.MethodGet, "/v2/providers/"+auditProviderB+"/location", suite.adminToken, nil, http.StatusOK)
 		for _, resource := range []struct{ path, forbidden string }{
 			{"/v2/providers", auditProviderB}, {"/v2/providers/summary", auditProviderB},
 			{"/v2/providers/locations", auditProviderB}, {"/v2/zones", auditZoneB},
@@ -223,6 +236,7 @@ func TestDexProviderIsolation(t *testing.T) {
 		a.status(t, http.MethodPost, "/v2/trackables", suite.adminToken, map[string]any{
 			"id": secondAsset, "type": "virtual", "location_providers": []string{auditProviderA},
 		}, http.StatusCreated)
+		a.bindTrackable(t, secondAsset)
 		location := auditLocation(auditProviderA, auditZoneA, t.Name())
 		delete(location, "trackables")
 		status, _ := a.call(t, http.MethodPut, "/v2/providers/"+auditProviderA+"/location", suite.readerToken, location)
@@ -238,6 +252,7 @@ func TestDexProviderIsolation(t *testing.T) {
 		a.status(t, http.MethodPost, "/v2/trackables", suite.adminToken, map[string]any{
 			"id": secondAsset, "type": "virtual", "location_providers": []string{auditProviderA},
 		}, http.StatusCreated)
+		a.bindTrackable(t, secondAsset)
 		for index, asset := range []string{auditTrackableA, secondAsset} {
 			location := auditLocation(auditProviderA, auditZoneA, t.Name()+asset)
 			location["trackables"] = []string{asset}
@@ -286,32 +301,138 @@ func auditLocation(provider, zone, marker string) map[string]any {
 	location := map[string]any{"provider_id": provider, "provider_type": "rfid", "source": zone,
 		"position": pointPayload(13, 52), "crs": "EPSG:4326", "timestamp_generated": time.Now().UTC().Format(time.RFC3339Nano),
 		"properties": map[string]any{"audit_case": marker}}
-	if provider == auditProviderA {
+	switch provider {
+	case auditProviderA:
 		location["trackables"] = []string{auditTrackableA}
+	case auditProviderB:
+		location["trackables"] = []string{auditTrackableB}
 	}
 	return location
 }
 
-func (a *providerIsolationAudit) seed(t *testing.T) {
-	t.Helper()
-	for _, f := range []struct{ provider, zone, trackable, fence string }{
-		{auditProviderA, auditZoneA, auditTrackableA, auditFenceA}, {auditProviderB, auditZoneB, auditTrackableB, auditFenceB},
+func prepareProviderIsolationFixture(suite *integrationSuite, request *testcontainers.ContainerRequest) error {
+	const bindingPath = "/app/config/auth/provider-isolation-bindings.json"
+	type binding struct {
+		Issuer      string `json:"issuer"`
+		Subject     string `json:"subject"`
+		WorkspaceID string `json:"workspace_id,omitempty"`
+		Operator    bool   `json:"operator,omitempty"`
+	}
+	var bindings []binding
+	subjects := make(map[string]bool)
+	for _, fixture := range []struct{ token, email, workspace string }{
+		{suite.readerToken, "reader@example.com", auditProviderA},
+		{suite.ownerToken, "owner@example.com", auditProviderB},
+		{suite.adminToken, "admin@example.com", ""},
 	} {
-		properties := map[string]any{"formation_workspace_id": f.provider}
-		for _, resource := range []struct {
-			path string
-			body map[string]any
-		}{
-			{"providers", map[string]any{"id": f.provider, "type": "rfid", "properties": properties}},
-			{"zones", map[string]any{"id": f.zone, "type": "rfid", "position": pointPayload(13, 52), "site": f.provider + "-site", "building": f.provider + "-building", "floor": 0, "properties": properties}},
-			{"trackables", map[string]any{"id": f.trackable, "type": "virtual", "location_providers": []string{f.provider}, "properties": properties}},
-			{"fences", map[string]any{"id": f.fence, "region": pointPayload(13, 52), "radius": 100, "crs": "EPSG:4326", "properties": properties}},
-		} {
-			status, raw := a.call(t, http.MethodPost, "/v2/"+resource.path, a.suite.adminToken, resource.body)
-			if status != http.StatusCreated {
-				t.Fatalf("seed %s: status %d: %s", resource.path, status, raw)
-			}
+		var claims struct {
+			jwt.RegisteredClaims
+			Email string `json:"email"`
 		}
+		// Tokens come from the disposable Dex issuer. The Hub verifies each
+		// signature before using this separate issuer/subject binding table.
+		if _, _, err := jwt.NewParser().ParseUnverified(fixture.token, &claims); err != nil {
+			return fmt.Errorf("decode Dex fixture identity for %s: %w", fixture.email, err)
+		}
+		if claims.Issuer != request.Env["AUTH_ISSUER"] || !slices.Contains(claims.Audience, request.Env["AUTH_AUDIENCE"]) {
+			return fmt.Errorf("invalid Dex issuer or audience for %s", fixture.email)
+		}
+		if claims.Email != fixture.email || claims.Subject == "" || subjects[claims.Subject] {
+			return fmt.Errorf("Dex did not provide a unique exact fixture identity for %s", fixture.email)
+		}
+		subjects[claims.Subject] = true
+		bindings = append(bindings, binding{claims.Issuer, claims.Subject, fixture.workspace, fixture.workspace == ""})
+	}
+	content, err := json.Marshal(bindings)
+	if err != nil {
+		return err
+	}
+	request.Env["AUTH_SCOPE_BINDINGS_FILE"] = bindingPath
+	request.Files = append(request.Files, testcontainers.ContainerFile{
+		Reader: bytes.NewReader(content), ContainerFilePath: bindingPath, FileMode: 0o444,
+	})
+
+	db, err := auditPostgres(suite.ctx, suite.postgres)
+	if err != nil {
+		return err
+	}
+	defer db.Close(suite.ctx)
+	return pgx.BeginFunc(suite.ctx, db, func(tx pgx.Tx) error { return seedOwnedAuditMetadata(suite.ctx, tx) })
+}
+
+func auditPostgres(ctx context.Context, container testcontainers.Container) (*pgx.Conn, error) {
+	host, err := container.Host(ctx)
+	if err != nil {
+		return nil, err
+	}
+	port, err := container.MappedPort(ctx, "5432/tcp")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.Connect(ctx, "postgres://postgres:postgres@"+net.JoinHostPort(host, port.Port())+"/openrtls?sslmode=disable")
+}
+
+func seedOwnedAuditMetadata(ctx context.Context, tx pgx.Tx) error {
+	queries := sqlcgen.New(tx)
+	fixtures := []struct{ provider, zone, trackable, fence string }{
+		{auditProviderA, auditZoneA, auditTrackableA, auditFenceA}, {auditProviderB, auditZoneB, auditTrackableB, auditFenceB},
+	}
+	for _, fixture := range fixtures {
+		payload := auditMetadataPayload(map[string]any{"id": fixture.provider, "type": "rfid"})
+		if _, err := queries.CreateProvider(ctx, sqlcgen.CreateProviderParams{
+			ID: fixture.provider, Type: "rfid", Payload: payload, WorkspaceID: auditWorkspace(fixture.provider),
+		}); err != nil {
+			return fmt.Errorf("seed owned provider %s: %w", fixture.provider, err)
+		}
+	}
+	for _, fixture := range fixtures {
+		workspace := auditWorkspace(fixture.provider)
+		zone := auditMetadataPayload(map[string]any{"id": fixture.zone, "type": "rfid", "position": pointPayload(13, 52),
+			"site": fixture.provider + "-site", "building": fixture.provider + "-building", "floor": 0, "properties": map[string]any{}})
+		if _, err := queries.CreateZone(ctx, sqlcgen.CreateZoneParams{
+			ID: auditUUID(fixture.zone), Type: "rfid", Payload: zone, WorkspaceID: workspace,
+		}); err != nil {
+			return fmt.Errorf("seed owned zone %s: %w", fixture.zone, err)
+		}
+		trackable := auditMetadataPayload(map[string]any{"id": fixture.trackable, "type": "virtual", "location_providers": []string{fixture.provider}})
+		if _, err := queries.CreateTrackable(ctx, sqlcgen.CreateTrackableParams{
+			ID: auditUUID(fixture.trackable), Type: "virtual", Payload: trackable, WorkspaceID: workspace,
+		}); err != nil {
+			return fmt.Errorf("seed owned trackable %s: %w", fixture.trackable, err)
+		}
+		fence := auditMetadataPayload(map[string]any{"id": fixture.fence, "region": pointPayload(13, 52), "radius": 100, "crs": "EPSG:4326"})
+		if _, err := queries.CreateFence(ctx, sqlcgen.CreateFenceParams{
+			ID: auditUUID(fixture.fence), Payload: fence, WorkspaceID: workspace,
+		}); err != nil {
+			return fmt.Errorf("seed owned fence %s: %w", fixture.fence, err)
+		}
+	}
+	return nil
+}
+
+func auditMetadataPayload(document map[string]any) []byte {
+	data, err := json.Marshal(document)
+	if err != nil {
+		panic(err) // The fixed fixture only contains JSON values.
+	}
+	return data
+}
+
+func auditWorkspace(id string) pgtype.Text { return pgtype.Text{String: id, Valid: true} }
+
+func auditUUID(id string) pgtype.UUID { return pgtype.UUID{Bytes: uuid.MustParse(id), Valid: true} }
+
+func (a *providerIsolationAudit) bindTrackable(t *testing.T, id string) {
+	t.Helper()
+	db, err := auditPostgres(t.Context(), a.suite.postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(t.Context())
+	var owned string
+	if err := db.QueryRow(t.Context(), `UPDATE trackables SET workspace_id = $1
+		WHERE id = $2 AND (workspace_id IS NULL OR workspace_id = $1) RETURNING workspace_id`, auditProviderA, auditUUID(id)).Scan(&owned); err != nil || owned != auditProviderA {
+		t.Fatalf("bind shared fixture trackable %s to workspace A: %v", id, err)
 	}
 }
 
