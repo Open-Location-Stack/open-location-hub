@@ -89,6 +89,7 @@ services:
 
   app:
     environment:
+      HUB_EXPLICIT_TRACKABLE_PROVIDERS: "${HUB_EXPLICIT_TRACKABLE_PROVIDERS:-}"
       KAFKA_SHADOW_BROKERS: kafka:9092
       KAFKA_SHADOW_INSECURE_LOCAL: "true"
       KAFKA_SHADOW_TOPIC: "${KAFKA_SHADOW_TOPIC:-location-hub.observations.v1}"

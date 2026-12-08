@@ -2,7 +2,9 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
@@ -11,13 +13,40 @@ import (
 
 const maxObservationBatch = 1024
 
+func (s *Service) validateExplicitTracks(ctx context.Context, locations []gen.Location) error {
+	policy := s.cfg.ExplicitTrackableProviders
+	if len(policy) == 0 {
+		return nil
+	}
+	for _, location := range locations {
+		if !policy.Requires(location.ProviderId) {
+			continue
+		}
+		if location.ProviderId != strings.TrimSpace(location.ProviderId) {
+			return badRequest("provider ID must match its configured spelling")
+		}
+		id, explicit := ingest.ExplicitTrackableID(stringSliceValue(location.Trackables))
+		if !explicit {
+			return badRequest("provider requires exactly one explicit trackable UUID")
+		}
+		trackable, err := s.GetTrackable(ctx, id)
+		if err != nil {
+			var httpErr *HTTPError
+			if !errors.As(err, &httpErr) || httpErr.Status != http.StatusNotFound {
+				return err
+			}
+		}
+		if !slices.Contains(stringSliceValue(trackable.LocationProviders), location.ProviderId) {
+			return &HTTPError{Status: http.StatusForbidden, Type: "forbidden", Message: "trackable is not assigned to the provider"}
+		}
+	}
+	return nil
+}
+
 // UsesDurableIngress reports whether observation acknowledgements follow Kafka commits.
 func (s *Service) UsesDurableIngress() bool { return s.cfg.AppendObservations != nil }
 
 func (s *Service) appendLocations(ctx context.Context, locations []gen.Location) error {
-	if len(locations) > maxObservationBatch {
-		return badRequest("observation batches may contain at most 1024 items")
-	}
 	batch := make([]ingest.Observation, 0, len(locations))
 	for _, input := range locations {
 		location := s.applyLocationDefaults(ctx, input)
@@ -43,9 +72,6 @@ func (s *Service) appendLocations(ctx context.Context, locations []gen.Location)
 }
 
 func (s *Service) appendProximities(ctx context.Context, proximities []gen.Proximity) error {
-	if len(proximities) > maxObservationBatch {
-		return badRequest("observation batches may contain at most 1024 items")
-	}
 	batch := make([]ingest.Observation, 0, len(proximities))
 	for _, input := range proximities {
 		if strings.TrimSpace(input.ProviderId) == "" || !validTechnology(input.ProviderType) || strings.TrimSpace(input.Source) == "" {

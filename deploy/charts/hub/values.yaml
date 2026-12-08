@@ -3,6 +3,8 @@ imagePullSecrets: []
 identity:
   id: ""
   label: ""
+observations:
+  explicitTrackableProviders: []
 database:
   mode: ""
   bindingConfigMap: location-hub-db-binding

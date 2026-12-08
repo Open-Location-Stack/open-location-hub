@@ -711,7 +711,7 @@ paths:
       tags: [providers]
       operationId: putProviderLocation
       summary: Update provider location
-      description: Processes a single location update for the provider identifier in the path.
+      description: Processes a single location update for the provider identifier in the path. A provider with explicit trackable addressing enabled requires exactly one assigned trackable in the observation.
       requestBody:
         required: true
         content:
@@ -820,7 +820,7 @@ paths:
       tags: [providers]
       operationId: putProviderProximity
       summary: Update provider proximity
-      description: Processes a single proximity update for the provider identifier in the path.
+      description: Processes a single proximity update for the provider identifier in the path. Providers with explicit trackable addressing enabled reject proximity updates because this payload carries no trackable ID.
       requestBody:
         required: true
         content:
@@ -869,7 +869,7 @@ paths:
       tags: [providers]
       operationId: putProviderLocations
       summary: Replace provider locations
-      description: Processes a batch of provider location updates.
+      description: Processes a batch of provider location updates. A provider with explicit trackable addressing enabled requires exactly one assigned trackable in each observation. The Hub rejects the whole batch if any observation violates this policy.
       requestBody:
         required: true
         content:
@@ -906,7 +906,7 @@ paths:
       tags: [providers]
       operationId: putProviderProximities
       summary: Replace provider proximities
-      description: Processes a batch of proximity updates.
+      description: Processes a batch of proximity updates. The Hub rejects the whole batch if any provider in it has explicit trackable addressing enabled.
       requestBody:
         required: true
         content:

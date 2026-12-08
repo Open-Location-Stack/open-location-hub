@@ -11,6 +11,7 @@ import (
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/hub"
 	"github.com/formation-res/open-location-hub/internal/ids"
+	"github.com/formation-res/open-location-hub/internal/ingest"
 	"github.com/formation-res/open-location-hub/internal/observability"
 	streampb "github.com/formation-res/open-location-hub/internal/stream/pb"
 	"github.com/twmb/franz-go/pkg/kerr"
@@ -23,6 +24,7 @@ import (
 type DeliveryTopics struct {
 	Estimates, Fences, Collisions string
 	StateTTL                      time.Duration
+	ExplicitTrackableProviders    ingest.ExplicitTrackableProviders
 }
 
 // Delivery publishes committed records to the local gateway.
@@ -30,6 +32,7 @@ type Delivery struct {
 	client   *kgo.Client
 	options  []kgo.Opt
 	hubID    string
+	policy   ingest.ExplicitTrackableProviders
 	routes   map[string]string
 	topicIDs map[string][16]byte
 	tails    map[string]map[int32]kgo.Offset
@@ -46,7 +49,7 @@ func OpenDelivery(ctx context.Context, cfg config.KafkaShadowConfig, hubID strin
 		return nil, err
 	}
 	delivery := &Delivery{
-		options: options, hubID: hubID,
+		options: options, hubID: hubID, policy: topics.ExplicitTrackableProviders,
 		routes:   map[string]string{cfg.Topic: "observation"},
 		topicIDs: make(map[string][16]byte),
 		tails:    make(map[string]map[int32]kgo.Offset),
@@ -261,6 +264,10 @@ func (d *Delivery) apply(ctx context.Context, service *hub.Service, telemetry *o
 		worker, outcome = "stream_projection_restore", "restored"
 	}
 	if err := d.deliver(ctx, service, stage, record, publish); err != nil {
+		if errors.Is(err, errImplicitTrackable) {
+			telemetry.RecordStreamHandled(ctx, worker, stage, "none", "stream", "explicit_trackable_rejected")
+			return nil
+		}
 		return fmt.Errorf("deliver %s partition %d offset %d: %w", record.Topic, record.Partition, record.Offset, err)
 	}
 	if publish {
@@ -280,6 +287,13 @@ func (d *Delivery) deliver(ctx context.Context, service *hub.Service, stage stri
 		}
 		if input.GetOriginHubId() != d.hubID {
 			return nil
+		}
+		allowed, err := d.policy.AllowsReplay(&input)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errImplicitTrackable
 		}
 		location, err := decodeObservationLocation(&input)
 		if err != nil {

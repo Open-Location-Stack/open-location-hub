@@ -3,8 +3,10 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/formation-res/open-location-hub/internal/config"
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/hub"
+	"github.com/formation-res/open-location-hub/internal/ingest"
 	"github.com/formation-res/open-location-hub/internal/storage/postgres"
 	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
 	"github.com/formation-res/open-location-hub/internal/stream"
@@ -37,6 +40,7 @@ func TestKafkaSharedProviderTracksSurviveRestartAndRefresh(t *testing.T) {
 
 	const observations, assets, motion, state = "observations", "assets", "motion", "estimator-state"
 	const routerGroup, hubID, provider = "router", "shared-track-hub", "shared-track-provider"
+	policy := ingest.ExplicitTrackableProviders{provider: {}}
 	cfg := config.KafkaShadowConfig{Brokers: []string{broker}, Topic: observations, InsecureLocal: true}
 	create := kmsg.NewPtrCreateTopicsRequest()
 	for _, name := range []string{observations, assets, motion, state} {
@@ -114,18 +118,20 @@ func TestKafkaSharedProviderTracksSurviveRestartAndRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 		stopComponents = append(stopComponents, ingress.Close)
-		delivery, err := stream.OpenDelivery(run, cfg, hubID, stream.DeliveryTopics{Estimates: motion, StateTTL: 5 * time.Minute})
+		delivery, err := stream.OpenDelivery(run, cfg, hubID, stream.DeliveryTopics{
+			Estimates: motion, StateTTL: 5 * time.Minute, ExplicitTrackableProviders: policy,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		stopComponents = append(stopComponents, delivery.Close)
 		service, err := hub.NewWithContext(run, zap.NewNop(), sqlcgen.New(pg), hub.NewEventBus(), hub.Config{
-			HubID: hubID, LocationTTL: 5 * time.Minute, AppendObservations: ingress.Append,
+			HubID: hubID, LocationTTL: 5 * time.Minute, AppendObservations: ingress.Append, ExplicitTrackableProviders: policy,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		router, err := stream.OpenIngressLocationProcessor(run, cfg, assets, routerGroup, instance)
+		router, err := stream.OpenIngressLocationProcessor(run, cfg, assets, routerGroup, instance, policy)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +218,39 @@ func TestKafkaSharedProviderTracksSurviveRestartAndRefresh(t *testing.T) {
 
 	now := time.Now().UTC()
 	firstInput, secondInput := makeLocation(first, 13.001, now), makeLocation(second, 13.002, now.Add(time.Second))
-	send(3, firstInput, secondInput)
+	ambiguous := secondInput
+	ambiguous.Trackables = nil
+	var rejection *hub.HTTPError
+	if err := service.ProcessLocations(ctx, []gen.Location{firstInput, ambiguous}); !errors.As(err, &rejection) || rejection.Status != http.StatusBadRequest {
+		t.Fatalf("expected ambiguous observation to reject the whole batch: %v", err)
+	}
+	if committedEnd(observations) != 0 {
+		t.Fatal("an observation from a rejected batch reached Kafka")
+	}
+	// An observation accepted by an older gateway may have inferred the asset
+	// during normalization. Replaying it must advance the router without routing it.
+	priorWriter, err := stream.OpenIngress(ctx, cfg, hubID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := ambiguous
+	legacy.Source = "legacy-receiver"
+	inferred := legacy
+	inferred.Trackables = firstInput.Trackables
+	err = priorWriter.Append(ctx, []ingest.Observation{{
+		Kind: ingest.Location, ProviderID: provider, Source: legacy.Source, Payload: legacy,
+		NormalizedLocation: inferred, ResolvedTrackableIDs: []string{first.Id.String()},
+	}})
+	priorWriter.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const priorEnd = 2 // The retained observation and its transaction marker.
+	awaitKafkaOffset(t, ctx, admin, routerGroup, observations, priorEnd)
+	if committedEnd(observations) != priorEnd || committedEnd(assets) != 0 {
+		t.Fatal("the router did not skip the retained implicitly associated observation")
+	}
+	send(priorEnd+3, firstInput, secondInput)
 	firstEstimate, _ := readEstimate(first, 1)
 	secondEstimate, last := readEstimate(second, 1)
 	if !sameSharedTrackPosition(firstEstimate, firstInput, first.Id.String()) ||
@@ -221,6 +259,10 @@ func TestKafkaSharedProviderTracksSurviveRestartAndRefresh(t *testing.T) {
 	}
 	awaitSharedTrackPosition(t, ctx, service, first, firstInput, firstEstimate)
 	awaitSharedTrackPosition(t, ctx, service, second, secondInput, secondEstimate)
+	currentProviders, err := service.ListProviderLocations(ctx)
+	if err != nil || len(currentProviders) != 1 || currentProviders[0].Source != firstInput.Source {
+		t.Fatalf("gateway should project only the addressed observations: %v, %v", currentProviders, err)
+	}
 	observationEnd, assetEnd, estimateEnd := committedEnd(observations), committedEnd(assets), committedEnd(motion)
 	if estimateEnd != last+2 {
 		t.Fatalf("expected the last estimate and its commit marker to exhaust the topic, end %d after estimate %d", estimateEnd, last)

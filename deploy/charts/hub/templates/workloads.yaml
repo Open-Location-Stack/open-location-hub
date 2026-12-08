@@ -123,6 +123,10 @@ spec:
           env:
             - name: HUB_ID
               value: {{ $root.Values.identity.id | quote }}
+            {{- with $root.Values.observations.explicitTrackableProviders }}
+            - name: HUB_EXPLICIT_TRACKABLE_PROVIDERS
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- if $role.database }}
             {{- include "hub.databaseConnEnv" (dict "root" $root "role" $role.database "urlVar" "POSTGRES_URL" "passwordVar" "PGPASSWORD") | nindent 12 }}
             {{- end }}

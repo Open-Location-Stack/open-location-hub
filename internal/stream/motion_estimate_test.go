@@ -71,7 +71,7 @@ func testEstimateInput(t *testing.T, at time.Time, provider string, longitude fl
 	if err != nil {
 		t.Fatal(err)
 	}
-	records, err := assetRecords(value, "asset-inputs")
+	records, err := assetRecords(value, "asset-inputs", nil)
 	if err != nil || len(records) != 1 {
 		t.Fatalf("route input: %v %v", records, err)
 	}

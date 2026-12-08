@@ -53,6 +53,7 @@ Current repository contract status:
 Current repository behavior:
 - If an incoming `Location` already names `trackables`, the hub uses that explicit association.
 - If `trackables` is omitted, all trackables assigning the incoming provider are associated with the observation. Each trackable independently applies its locating rules. No match leaves the location unassociated.
+- An operator can enable explicit trackable addressing for a provider that multiplexes independent assets. This Hub policy requires one already assigned canonical trackable UUID per location and rejects proximity payloads for that provider. A violation rejects the entire observation batch through REST, MQTT, or WebSocket. See [explicit trackable addressing](../../docs/configuration.md#explicit-trackable-addressing).
 - `locating_rules` select among a trackable's provider/source candidates. The highest
   matching priority wins; unmatched candidates have priority zero. Equal priorities
   use the newest generated timestamp and preserve the existing selection on an

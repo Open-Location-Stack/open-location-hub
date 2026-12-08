@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
+	"github.com/formation-res/open-location-hub/internal/ingest"
 )
 
 // Candidate updates are serialized per trackable, not across the whole hub.
@@ -55,7 +56,7 @@ func (s *Service) ReprocessTrackable(ctx context.Context, id gen.TrackableId) er
 		return err
 	}
 	state := s.processingState()
-	candidates := state.seedTrackableCandidates(trackable)
+	candidates := state.seedTrackableCandidates(trackable, s.cfg.ExplicitTrackableProviders)
 	return s.applyTrackableSelection(ctx, id.String(), trackable, candidates, true)
 }
 
@@ -257,10 +258,10 @@ func (s *ProcessingState) setTrackableInput(id string, location expiringLocation
 	s.trackableInputs[id] = location
 }
 
-func (s *ProcessingState) seedTrackableCandidates(trackable gen.Trackable) []expiringLocation {
+func (s *ProcessingState) seedTrackableCandidates(trackable gen.Trackable, policy ingest.ExplicitTrackableProviders) []expiringLocation {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	candidates := s.trackableLocationCandidatesLocked(trackable, true)
+	candidates := s.trackableLocationCandidatesLocked(trackable, true, policy)
 	s.trackableCandidates[trackable.Id.String()] = candidates
 	out := make([]expiringLocation, 0, len(candidates))
 	for _, item := range candidates {
@@ -269,10 +270,10 @@ func (s *ProcessingState) seedTrackableCandidates(trackable gen.Trackable) []exp
 	return out
 }
 
-func (s *ProcessingState) listTrackableLocationCandidates(trackable gen.Trackable) []gen.Location {
+func (s *ProcessingState) listTrackableLocationCandidates(trackable gen.Trackable, policy ingest.ExplicitTrackableProviders) []gen.Location {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	candidates := s.trackableLocationCandidatesLocked(trackable, false)
+	candidates := s.trackableLocationCandidatesLocked(trackable, false, policy)
 	locations := make([]gen.Location, 0, len(candidates))
 	for _, item := range candidates {
 		locations = append(locations, item.value)
@@ -280,13 +281,19 @@ func (s *ProcessingState) listTrackableLocationCandidates(trackable gen.Trackabl
 	return locations
 }
 
-func (s *ProcessingState) trackableLocationCandidatesLocked(trackable gen.Trackable, assignedOnly bool) map[string]expiringLocation {
+func (s *ProcessingState) trackableLocationCandidatesLocked(trackable gen.Trackable, assignedOnly bool, policy ingest.ExplicitTrackableProviders) map[string]expiringLocation {
 	id := trackable.Id.String()
 	providers := stringSliceValue(trackable.LocationProviders)
 	now := s.nowUTC()
 	retained := s.trackableCandidates[id]
 	candidates := make(map[string]expiringLocation, len(retained))
 	for key, item := range retained {
+		if policy.Requires(item.value.ProviderId) {
+			candidateID, explicit := ingest.ExplicitTrackableID(stringSliceValue(item.value.Trackables))
+			if !explicit || candidateID != trackable.Id {
+				continue
+			}
+		}
 		if item.expiresAt.After(now) && (!assignedOnly || slices.Contains(providers, item.value.ProviderId)) {
 			candidates[key] = item
 		}
@@ -297,9 +304,18 @@ func (s *ProcessingState) trackableLocationCandidatesLocked(trackable gen.Tracka
 				continue
 			}
 			item := s.latestLocations[key]
-			if item.expiresAt.After(now) && (len(stringSliceValue(item.value.Trackables)) == 0 || locationAssociatedWithTrackable(item.value, id)) {
-				candidates[key] = item
+			if !item.expiresAt.After(now) {
+				continue
 			}
+			if policy.Requires(providerID) {
+				candidateID, explicit := ingest.ExplicitTrackableID(stringSliceValue(item.value.Trackables))
+				if !explicit || candidateID != trackable.Id {
+					continue
+				}
+			} else if len(stringSliceValue(item.value.Trackables)) != 0 && !locationAssociatedWithTrackable(item.value, id) {
+				continue
+			}
+			candidates[key] = item
 		}
 	}
 	return candidates

@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/formation-res/open-location-hub/internal/config"
+	"github.com/formation-res/open-location-hub/internal/ingest"
 	"github.com/formation-res/open-location-hub/internal/observability"
 	streampb "github.com/formation-res/open-location-hub/internal/stream/pb"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -19,10 +21,13 @@ import (
 type IngressLocationProcessor struct {
 	session     *kgo.GroupTransactSession
 	outputTopic string
+	policy      ingest.ExplicitTrackableProviders
 }
 
+var errImplicitTrackable = errors.New("observation violates explicit trackable addressing policy")
+
 // OpenIngressLocationProcessor joins the router group using a transaction namespace unique to this instance.
-func OpenIngressLocationProcessor(ctx context.Context, cfg config.KafkaShadowConfig, outputTopic, group, instance string) (*IngressLocationProcessor, error) {
+func OpenIngressLocationProcessor(ctx context.Context, cfg config.KafkaShadowConfig, outputTopic, group, instance string, policy ingest.ExplicitTrackableProviders) (*IngressLocationProcessor, error) {
 	if !cfg.Enabled() || outputTopic == "" || outputTopic == cfg.Topic || group == "" || instance == "" {
 		return nil, fmt.Errorf("asset routing requires separate Kafka input and output topics, a group and an instance ID")
 	}
@@ -52,7 +57,7 @@ func OpenIngressLocationProcessor(ctx context.Context, cfg config.KafkaShadowCon
 			return nil, err
 		}
 	}
-	return &IngressLocationProcessor{session: session, outputTopic: outputTopic}, nil
+	return &IngressLocationProcessor{session: session, outputTopic: outputTopic, policy: policy}, nil
 }
 
 // Close leaves the consumer group and frees the Kafka connection.
@@ -77,7 +82,7 @@ func (r *IngressLocationProcessor) Run(ctx context.Context) error {
 		}
 
 		outputs := make([]*kgo.Record, 0, n)
-		handled, unassociated := 0, 0
+		handled, unassociated, rejected := 0, 0, 0
 		for record := range fetches.RecordsAll() {
 			if record.Attrs.IsControl() {
 				continue
@@ -85,8 +90,12 @@ func (r *IngressLocationProcessor) Run(ctx context.Context) error {
 			handled++
 			start := time.Now()
 			telemetry.RecordQueueWait(ctx, "asset_router", max(0, start.Sub(record.Timestamp)))
-			expanded, err := assetRecords(record.Value, r.outputTopic)
+			expanded, err := assetRecords(record.Value, r.outputTopic, r.policy)
 			telemetry.RecordStreamServiceTime(ctx, "asset_router", "repartition", "none", "shadow", time.Since(start))
+			if errors.Is(err, errImplicitTrackable) {
+				rejected++
+				continue
+			}
 			if err != nil {
 				return fmt.Errorf("route %s partition %d offset %d: %w", record.Topic, record.Partition, record.Offset, err)
 			}
@@ -108,18 +117,22 @@ func (r *IngressLocationProcessor) Run(ctx context.Context) error {
 		if !committed {
 			outcome = "rebalanced"
 			unassociated = 0
+			rejected = 0
 		}
-		for range handled - unassociated {
+		for range handled - unassociated - rejected {
 			telemetry.RecordStreamHandled(ctx, "asset_router", "repartition", "none", "shadow", outcome)
 		}
 		for range unassociated {
 			telemetry.RecordStreamHandled(ctx, "asset_router", "repartition", "none", "shadow", "unassociated")
 		}
+		for range rejected {
+			telemetry.RecordStreamHandled(ctx, "asset_router", "repartition", "none", "shadow", "explicit_trackable_rejected")
+		}
 	}
 	return nil
 }
 
-func assetRecords(value []byte, outputTopic string) ([]*kgo.Record, error) {
+func assetRecords(value []byte, outputTopic string, policy ingest.ExplicitTrackableProviders) ([]*kgo.Record, error) {
 	var observation streampb.Observation
 	if err := proto.Unmarshal(value, &observation); err != nil {
 		return nil, fmt.Errorf("decode observation: %w", err)
@@ -129,6 +142,13 @@ func assetRecords(value []byte, outputTopic string) ([]*kgo.Record, error) {
 	}
 	if observation.GetKind() != Location && observation.GetKind() != Proximity {
 		return nil, fmt.Errorf("invalid observation kind")
+	}
+	allowed, err := policy.AllowsReplay(&observation)
+	if err != nil {
+		return nil, fmt.Errorf("decode explicit trackable: %w", err)
+	}
+	if !allowed {
+		return nil, errImplicitTrackable
 	}
 
 	ids := observation.GetResolvedTrackableIds()

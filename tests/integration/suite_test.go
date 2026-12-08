@@ -107,10 +107,10 @@ func shutdownIntegrationSuite() error {
 }
 
 func startIntegrationSuite() (*integrationSuite, error) {
-	return startIntegrationSuiteWithPermissions(filepath.Join(repoRoot(), "config/auth/permissions.yaml"))
+	return startIntegrationSuiteWithPermissions(filepath.Join(repoRoot(), "config/auth/permissions.yaml"), "")
 }
 
-func startIntegrationSuiteWithPermissions(permissionsPath string) (*integrationSuite, error) {
+func startIntegrationSuiteWithPermissions(permissionsPath, explicitTrackableProviders string) (*integrationSuite, error) {
 	ctx := context.Background()
 
 	network, err := tcnetwork.New(ctx)
@@ -232,6 +232,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()`},
 			"AUTH_PERMISSIONS_FILE":               "/app/config/auth/permissions.yaml",
 			"AUTH_ROLES_CLAIM":                    "email",
 			"AUTH_OWNED_RESOURCES_CLAIM":          "owned_resources",
+			"HUB_EXPLICIT_TRACKABLE_PROVIDERS":    explicitTrackableProviders,
 			"AUTH_OIDC_REFRESH_TTL":               "10m",
 			"AUTH_HTTP_TIMEOUT":                   "5s",
 			"AUTH_CLOCK_SKEW":                     "30s",

@@ -32,7 +32,7 @@ const (
 // implemented. Run it with just test-provider-isolation. Every failed subtest is
 // an unmet isolation requirement; normal CI excludes this explicitly tagged file.
 func TestDexProviderIsolation(t *testing.T) {
-	suite, err := startIntegrationSuiteWithPermissions(filepath.Join(repoRoot(), "tests/integration/testdata/provider-isolation-permissions.yaml"))
+	suite, err := startIntegrationSuiteWithPermissions(filepath.Join(repoRoot(), "tests/integration/testdata/provider-isolation-permissions.yaml"), auditProviderA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,9 @@ func TestDexProviderIsolation(t *testing.T) {
 		a.status(t, http.MethodPost, "/v2/trackables", suite.adminToken, map[string]any{
 			"id": secondAsset, "type": "virtual", "location_providers": []string{auditProviderA},
 		}, http.StatusCreated)
-		status, _ := a.call(t, http.MethodPut, "/v2/providers/"+auditProviderA+"/location", suite.readerToken, auditLocation(auditProviderA, auditZoneA, t.Name()))
+		location := auditLocation(auditProviderA, auditZoneA, t.Name())
+		delete(location, "trackables")
+		status, _ := a.call(t, http.MethodPut, "/v2/providers/"+auditProviderA+"/location", suite.readerToken, location)
 		if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
 			t.Errorf("ambiguous workspace-provider observation returned %d; it needs an explicit trackable identity", status)
 		}
@@ -281,9 +283,13 @@ func (a *providerIsolationAudit) status(t *testing.T, method, path, token string
 }
 
 func auditLocation(provider, zone, marker string) map[string]any {
-	return map[string]any{"provider_id": provider, "provider_type": "rfid", "source": zone,
+	location := map[string]any{"provider_id": provider, "provider_type": "rfid", "source": zone,
 		"position": pointPayload(13, 52), "crs": "EPSG:4326", "timestamp_generated": time.Now().UTC().Format(time.RFC3339Nano),
 		"properties": map[string]any{"audit_case": marker}}
+	if provider == auditProviderA {
+		location["trackables"] = []string{auditTrackableA}
+	}
+	return location
 }
 
 func (a *providerIsolationAudit) seed(t *testing.T) {

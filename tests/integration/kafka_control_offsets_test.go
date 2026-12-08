@@ -94,7 +94,7 @@ func TestKafkaProcessorsCommitTrailingTransactionMarkers(t *testing.T) {
 		t.Helper()
 		workerCtx, stop := context.WithCancel(ctx)
 		t.Cleanup(stop)
-		router, err := stream.OpenIngressLocationProcessor(workerCtx, cfg, assets, routerGroup, instance)
+		router, err := stream.OpenIngressLocationProcessor(workerCtx, cfg, assets, routerGroup, instance, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestKafkaProcessorsCommitTrailingTransactionMarkers(t *testing.T) {
 		t.Fatalf("expected the new observation immediately after the group's last committed marker, got offset %d", unseen.Offset)
 	}
 	truncateKafkaLog(t, ctx, admin, observations, unseen.Offset+1)
-	router, err := stream.OpenIngressLocationProcessor(ctx, cfg, assets, routerGroup, "expired-data")
+	router, err := stream.OpenIngressLocationProcessor(ctx, cfg, assets, routerGroup, "expired-data", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

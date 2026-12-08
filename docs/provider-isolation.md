@@ -30,6 +30,19 @@ The audit exercises REST, WebSocket and in-process spatial behavior. Run
 additional cases against Kafka processors and checkpoints before allowing
 multiple workspaces on the same Hub.
 
+## Explicit addressing and Kafka replay
+
+With explicit addressing configured for workspace A, the Dex audit passes
+10 of 25 top-level scenarios. It now rejects an omitted trackable ID and an
+asset that is not assigned to the provider. The latter is a provider assignment
+check. Changes to assignment and other cross-workspace authorization still
+need their own checks. All nine collection endpoint checks remain open.
+
+`TestKafkaSharedProviderTracksSurviveRestartAndRefresh` uses a real broker and
+the production Go gateway, router and estimator. It exercises whole-batch
+rejection, progress past an implicitly associated retained observation,
+projection restore, force refresh and independent post-restart movement.
+
 ## Required for shared hosting
 
 - Resolve workspace and provider grants from the verified caller and a

@@ -45,7 +45,7 @@ func runIngressLocationProcessorSession(ctx context.Context, ready func(bool)) e
 	}
 	defer shutdownWorkerTelemetry(ctx, telemetry)
 	ctx = observability.WithRuntime(ctx, telemetry)
-	router, err := stream.OpenIngressLocationProcessor(ctx, cfg.KafkaShadow, outputTopic, group, instance)
+	router, err := stream.OpenIngressLocationProcessor(ctx, cfg.KafkaShadow, outputTopic, group, instance, cfg.ExplicitTrackableProviders)
 	if err != nil {
 		return fmt.Errorf("initialize asset router: %w", err)
 	}

@@ -36,6 +36,7 @@ import (
 // behavior.
 type Config struct {
 	HubID                                 string
+	ExplicitTrackableProviders            ingest.ExplicitTrackableProviders
 	AppendObservations                    func(context.Context, []ingest.Observation) error
 	LocationTTL                           time.Duration
 	ProximityTTL                          time.Duration
@@ -870,7 +871,7 @@ func (s *Service) ListTrackableLocations(ctx context.Context, id openapi_types.U
 	if err != nil {
 		return nil, err
 	}
-	filtered := s.processingState().listTrackableLocationCandidates(trackable)
+	filtered := s.processingState().listTrackableLocationCandidates(trackable, s.cfg.ExplicitTrackableProviders)
 	sort.Slice(filtered, func(i, j int) bool {
 		return locationTime(filtered[i]).After(locationTime(filtered[j]))
 	})
@@ -1060,6 +1061,12 @@ func (s *Service) ListFenceProviders(ctx context.Context, id openapi_types.UUID)
 // ProcessLocations validates, stores, and republishes provider location
 // updates.
 func (s *Service) ProcessLocations(ctx context.Context, locations []gen.Location) error {
+	if s.UsesDurableIngress() && len(locations) > maxObservationBatch {
+		return badRequest("observation batches may contain at most 1024 items")
+	}
+	if err := s.validateExplicitTracks(ctx, locations); err != nil {
+		return err
+	}
 	if s.cfg.AppendObservations != nil {
 		return s.appendLocations(ctx, locations)
 	}
@@ -1153,6 +1160,16 @@ func trackablesForProvider(trackables []gen.Trackable, providerID string) []gen.
 // ProcessProximities validates, resolves, and republishes provider proximity
 // updates.
 func (s *Service) ProcessProximities(ctx context.Context, proximities []gen.Proximity) error {
+	if s.UsesDurableIngress() && len(proximities) > maxObservationBatch {
+		return badRequest("observation batches may contain at most 1024 items")
+	}
+	if len(s.cfg.ExplicitTrackableProviders) != 0 {
+		for _, proximity := range proximities {
+			if s.cfg.ExplicitTrackableProviders.Requires(proximity.ProviderId) {
+				return badRequest("provider requires an explicit trackable and cannot accept proximity observations")
+			}
+		}
+	}
 	if s.cfg.AppendObservations != nil {
 		return s.appendProximities(ctx, proximities)
 	}

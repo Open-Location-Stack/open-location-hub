@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/formation-res/open-location-hub/internal/ingest"
 	"github.com/google/uuid"
 )
 
@@ -24,6 +25,7 @@ type Config struct {
 	ResetHubID                            bool
 	PostgresURL                           string
 	KafkaShadow                           KafkaShadowConfig
+	ExplicitTrackableProviders            ingest.ExplicitTrackableProviders
 	MQTTBrokerURL                         string
 	MQTTHandlerWorkers                    int
 	MQTTHandlerBuffer                     int
@@ -296,6 +298,15 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 		return Config{}, err
 	}
 	cfg.KafkaShadow = kafkaShadow
+	if ids := csvEnvWithLookup(lookup, "HUB_EXPLICIT_TRACKABLE_PROVIDERS", ""); len(ids) != 0 {
+		cfg.ExplicitTrackableProviders = make(ingest.ExplicitTrackableProviders, len(ids))
+		for _, id := range ids {
+			if id == "" {
+				return Config{}, fmt.Errorf("HUB_EXPLICIT_TRACKABLE_PROVIDERS cannot contain an empty provider ID")
+			}
+			cfg.ExplicitTrackableProviders[id] = struct{}{}
+		}
+	}
 	return cfg, nil
 }
 

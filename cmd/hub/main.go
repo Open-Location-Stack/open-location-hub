@@ -214,7 +214,8 @@ func runGatewayAttempt(ctx context.Context, rt runtimeDeps, cfg config.Config, l
 		delivery, err = stream.OpenDelivery(ctx, cfg.KafkaShadow, hubMeta.HubID, stream.DeliveryTopics{
 			Estimates: workerEnv("KAFKA_ESTIMATE_TOPIC", "location-hub.motion-estimates.v1"),
 			Fences:    os.Getenv("KAFKA_GATEWAY_FENCE_TOPIC"), Collisions: os.Getenv("KAFKA_GATEWAY_COLLISION_TOPIC"),
-			StateTTL: max(cfg.StateLocationTTL, cfg.StateProximityTTL),
+			StateTTL:                   max(cfg.StateLocationTTL, cfg.StateProximityTTL),
+			ExplicitTrackableProviders: cfg.ExplicitTrackableProviders,
 		})
 		if err != nil {
 			return fmt.Errorf("initialize Kafka delivery: %w", err)
@@ -256,6 +257,7 @@ func runGatewayAttempt(ctx context.Context, rt runtimeDeps, cfg config.Config, l
 	serviceCtx, cancelService := context.WithTimeout(ctx, 10*time.Second)
 	service, err := rt.newService(serviceCtx, logger, queries, eventBus, hub.Config{
 		HubID:                                 hubMeta.HubID,
+		ExplicitTrackableProviders:            cfg.ExplicitTrackableProviders,
 		AppendObservations:                    appendObservations,
 		LocationTTL:                           cfg.StateLocationTTL,
 		ProximityTTL:                          cfg.StateProximityTTL,

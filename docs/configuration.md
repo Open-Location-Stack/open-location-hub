@@ -41,6 +41,28 @@ HTTP request decoding behavior:
 - the REST/RPC handler layer accepts exactly one JSON document per request body and rejects trailing JSON tokens
 - unknown JSON object fields remain allowed so forwards-compatible clients are not rejected solely for extension data
 
+### Explicit trackable addressing
+
+Set `HUB_EXPLICIT_TRACKABLE_PROVIDERS` to the comma-separated IDs of providers
+that multiplex independent assets. The Helm setting is
+`observations.explicitTrackableProviders`. Leave the list empty for ordinary
+OMLOX provider association. The gateway and Kafka router must use the same
+list.
+
+For each configured provider, a location must name one assigned canonical
+trackable UUID. Proximity payloads carry no trackable ID, so the Hub rejects
+them for these providers. The gateway rejects a batch containing any policy
+violation before admitting any of its observations. During committed raw
+replay, the gateway and router skip records that fail this policy and record
+`explicit_trackable_rejected`.
+
+Enable the setting before admitting a new provider. For an existing provider,
+verify that its retained state came from explicitly addressed observations, or
+use fresh observation streams, derived streams and processor state at the
+cutover. Estimates and checkpoints from implicit association can contain a
+position selected from another asset. Workspace authorization is a separate
+requirement.
+
 ### Kafka ingest and gateway
 
 Set `KAFKA_SHADOW_BROKERS` to a comma-separated list of Kafka `host:port`
