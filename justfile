@@ -136,6 +136,10 @@ test-race:
 test-int: proj-check
 	{{proj-env}} go test ./tests/integration -v
 
+# Run the opt-in provider isolation acceptance audit with disposable Dex fixtures.
+test-provider-isolation: proj-check
+	{{proj-env}} go test -tags provider_isolation_audit ./tests/integration -run '^TestDexProviderIsolation$' -count=1 -v
+
 build:
 	@packages="$(bash tools/bin/testable-packages build)"; \
 	{{proj-env}} go build $packages

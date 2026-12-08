@@ -1,0 +1,39 @@
+# Audit-only policy. Dex's signed email claim selects the identity; no token
+# claims are forged. reader is workspace-a and owner is workspace-b. Exact
+# resource routes establish which objects each identity can directly access.
+# Collection and topic capabilities are necessary for ordinary integrations;
+# the audit checks whether those operations also enforce the same scope.
+admin@example.com:
+  /v2/*: [CREATE_ANY, READ_ANY, UPDATE_ANY, DELETE_ANY]
+  websocket:
+    subscribe: {"*": true}
+    publish: {location_updates: true, proximity_updates: true}
+
+reader@example.com:
+  /v2/providers/workspace-a: [READ_ANY, UPDATE_ANY, DELETE_ANY]
+  /v2/providers/workspace-a/*: [READ_ANY, UPDATE_ANY, DELETE_ANY]
+  /v2/providers: [CREATE_ANY, READ_ANY]
+  /v2/providers/summary: [READ_ANY]
+  /v2/providers/locations: [READ_ANY, UPDATE_ANY, DELETE_ANY]
+  /v2/providers/proximities: [UPDATE_ANY]
+  /v2/zones: [CREATE_ANY, READ_ANY]
+  /v2/zones/summary: [READ_ANY]
+  /v2/zones/00000000-0000-4000-8000-000000000101: [READ_ANY, UPDATE_ANY]
+  /v2/trackables: [CREATE_ANY, READ_ANY]
+  /v2/trackables/summary: [READ_ANY]
+  /v2/trackables/motions: [READ_ANY]
+  /v2/trackables/00000000-0000-4000-8000-000000000201: [READ_ANY, UPDATE_ANY]
+  /v2/trackables/00000000-0000-4000-8000-000000000201/*: [READ_ANY]
+  /v2/fences: [CREATE_ANY, READ_ANY]
+  /v2/fences/summary: [READ_ANY]
+  /v2/fences/00000000-0000-4000-8000-000000000301: [READ_ANY, UPDATE_ANY]
+  websocket:
+    subscribe: {"*": true}
+    publish: {location_updates: true, proximity_updates: true}
+
+owner@example.com:
+  /v2/providers/workspace-b: [READ_ANY, UPDATE_ANY, DELETE_ANY]
+  /v2/providers/workspace-b/*: [READ_ANY, UPDATE_ANY, DELETE_ANY]
+  websocket:
+    subscribe: {"*": true}
+    publish: {location_updates: true, proximity_updates: true}

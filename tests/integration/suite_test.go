@@ -107,6 +107,10 @@ func shutdownIntegrationSuite() error {
 }
 
 func startIntegrationSuite() (*integrationSuite, error) {
+	return startIntegrationSuiteWithPermissions(filepath.Join(repoRoot(), "config/auth/permissions.yaml"))
+}
+
+func startIntegrationSuiteWithPermissions(permissionsPath string) (*integrationSuite, error) {
 	ctx := context.Background()
 
 	network, err := tcnetwork.New(ctx)
@@ -212,7 +216,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()`},
 			network.Name: {"hub"},
 		},
 		Files: []testcontainers.ContainerFile{{
-			HostFilePath:      filepath.Join(repoRoot(), "config/auth/permissions.yaml"),
+			HostFilePath:      permissionsPath,
 			ContainerFilePath: "/app/config/auth/permissions.yaml",
 			FileMode:          0o644,
 		}},
