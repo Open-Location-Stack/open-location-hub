@@ -67,8 +67,15 @@ func (w *LocationKalmanFilterProcessor) estimateConfigured(input *streampb.Asset
 	if input.Observation.ReceivedAtUnixNano == 0 {
 		return nil, nil, "", fmt.Errorf("missing observation receive time")
 	}
+	workspace, matches := config.workspaceForAsset(input.Observation.ProviderId, input.TrackableId)
+	if !matches {
+		return nil, nil, "workspace_mismatch", nil
+	}
 
 	filter := previous.filter()
+	if filter != nil && filter.GetWorkspaceId() != workspace {
+		return nil, nil, "workspace_checkpoint_mismatch", nil
+	}
 	now := max(filter.GetEvaluatedAtUnixNano(), input.Observation.ReceivedAtUnixNano)
 	candidates, outcome, err := w.retention.update(previous, input, now)
 	if err != nil {
@@ -78,8 +85,14 @@ func (w *LocationKalmanFilterProcessor) estimateConfigured(input *streampb.Asset
 	var chosen cachedLocationCandidate
 	best := -1.0
 	evaluateAt := time.Unix(0, now)
+	retained := candidates[:0]
 	for _, candidate := range candidates {
 		loc := candidate.location
+		candidateWorkspace, matches := config.workspaceForAsset(loc.ProviderId, input.TrackableId)
+		if !matches || candidateWorkspace != workspace {
+			continue
+		}
+		retained = append(retained, candidate)
 		priority := rules.Priority(loc, config.shards[configurationShard(loc.ProviderId)].providers[loc.ProviderId], evaluateAt)
 		at := observationTime(candidate.input.Observation)
 		if chosen.input == nil || priority > best || priority == best &&
@@ -101,6 +114,7 @@ func (w *LocationKalmanFilterProcessor) estimateConfigured(input *streampb.Asset
 		}
 		next.SelectedInputId = selected.EventId
 		result.ConfigurationRevision = proto.Int64(config.revision)
+		result.WorkspaceId = workspace
 		result.TriggerAssetInputId = input.EventId
 		identity := append([]byte("configured-motion-estimate:v1:"), result.EventId...)
 		identity = binary.AppendVarint(identity, config.revision)
@@ -119,11 +133,12 @@ func (w *LocationKalmanFilterProcessor) estimateConfigured(input *streampb.Asset
 	}
 
 	next.EvaluatedAtUnixNano = now
-	next.Candidates = make([]*streampb.AssetInput, 0, len(candidates))
-	for _, candidate := range candidates {
+	next.WorkspaceId = workspace
+	next.Candidates = make([]*streampb.AssetInput, 0, len(retained))
+	for _, candidate := range retained {
 		next.Candidates = append(next.Candidates, candidate.input)
 	}
-	return result, &assetEstimateState{checkpoint: next, candidates: candidates}, outcome, nil
+	return result, &assetEstimateState{checkpoint: next, candidates: retained}, outcome, nil
 }
 
 func (c candidateRetention) update(previous *assetEstimateState, input *streampb.AssetInput, now int64) ([]cachedLocationCandidate, string, error) {

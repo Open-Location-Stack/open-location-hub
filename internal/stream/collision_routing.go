@@ -25,6 +25,11 @@ func localCollisionSample(ctx context.Context, estimate *streampb.MotionEstimate
 	if !enabled {
 		return nil, nil
 	}
+	workspace, matches := cfg.workspaceForAsset(location.ProviderId, estimate.TrackableId)
+	if !matches || workspace != "" || estimate.GetWorkspaceId() != "" {
+		// The current collision cell keys have no workspace component.
+		return nil, nil
+	}
 	location, projected := cfg.geometry.catalog.Frame(ctx, location)
 	trackable, found := cfg.shards[configurationShard(estimate.TrackableId)].trackables[estimate.TrackableId]
 	if !found {

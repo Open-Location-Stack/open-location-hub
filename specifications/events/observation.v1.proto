@@ -57,6 +57,8 @@ message MotionEstimate {
   // estimated position from the same configuration revision. Omitted for
   // native WGS84 locations and when no valid projection is available.
   repeated double wgs84_position = 14;
+  // Authoritative operator-provisioned owner. Empty identifies legacy unowned state.
+  string workspace_id = 15;
 }
 
 // EstimateCheckpoint is current state materialized by asset. Its compact-only
@@ -81,6 +83,7 @@ message EstimateCheckpoint {
   bytes selected_input_id = 8;
   int64 evaluated_at_unix_nano = 9;
   reserved 10, 11;
+  string workspace_id = 12;
 }
 
 // EstimatorFrontier binds a partition's materialized state to the exact input
@@ -122,6 +125,8 @@ message FenceEvaluation {
   int64 exit_delay_nanos = 18;
   Action action = 19;
   bytes deadline_generation = 20;
+  // The workspace that owns both the trackable and fence in this membership.
+  string workspace_id = 21;
 }
 
 // FenceMembershipCheckpoint materializes one active membership and its timers.

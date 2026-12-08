@@ -13,6 +13,33 @@ refresh its immutable metadata snapshot. A periodic reconcile detects external
 changes and also produces live `metadata_changes` notifications. The
 configuration relay distributes database revisions to processors.
 
+### Workspace ownership in spatial processing
+
+PostgreSQL stores the workspace owner separately from the editable resource
+payload. A FORMATION workspace uses its ID as its provider ID. Owned
+trackables, zones and fences refer to the same workspace provider. The
+database checks that trackable assignments and fence zone references stay
+within that owner. Owned IDs retain their workspace binding after deletion so
+the same ID cannot be assigned to a different workspace.
+Include the ownership claims table in the Hub database backup so a restore
+preserves those bindings. Retain the ownership schema during application
+rollback once a workspace has claimed resources.
+
+The configuration relay includes the owner in each changed row. The initial
+PostgreSQL snapshot and subsequent Kafka revisions carry the same ownership.
+The estimator checks the provider and trackable against that snapshot and
+stores the owner with the estimate and its checkpoint. The geofence worker
+uses the corresponding workspace's zone transforms and fence catalog, and
+checks the owner again when a membership timer fires. A mismatched provider,
+trackable, or checkpoint cannot advance an owned estimate.
+
+Keep the dedicated deployment profile until the REST, live delivery, and
+partner-ingress isolation checks pass. Kafka collision processing currently
+skips owned assets until collision cells and pairs are partitioned by
+workspace. For existing data adopted into a workspace, use fresh stream and
+checkpoint state at cutover so retained observations from the earlier
+unowned configuration cannot acquire authority under the new owner.
+
 ## Kafka processing and delivery
 
 The gateway validates REST, MQTT and WebSocket observations and writes them to

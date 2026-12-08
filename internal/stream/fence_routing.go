@@ -15,12 +15,27 @@ import (
 
 const fenceTopologyVersion = 1
 
+func (c *locatingConfiguration) allowsMembership(input *streampb.FenceEvaluation) (bool, error) {
+	var location struct {
+		ProviderID string `json:"provider_id"`
+	}
+	if err := json.Unmarshal(input.LocationJson, &location); err != nil {
+		return false, fmt.Errorf("decode membership provider: %w", err)
+	}
+	workspace, matches := c.workspaceForAsset(location.ProviderID, input.TrackableId)
+	return matches && workspace == input.GetWorkspaceId() && workspace == c.geometry.fenceOwners[input.FenceId], nil
+}
+
 func fenceEvaluations(ctx context.Context, estimate *streampb.MotionEstimate, activeFenceIDs []string, config *locatingConfiguration, processedAt int64) ([]*streampb.FenceEvaluation, error) {
 	var location gen.Location
 	if err := json.Unmarshal(estimate.LocationJson, &location); err != nil {
 		return nil, fmt.Errorf("decode fence routing location: %w", err)
 	}
-	catalog := config.geometry.catalog
+	workspace, matches := config.workspaceForAsset(location.ProviderId, estimate.TrackableId)
+	if !matches || workspace != estimate.GetWorkspaceId() {
+		return nil, nil
+	}
+	catalog := config.geometry.catalogForWorkspace(workspace)
 	location, projected := catalog.Frame(ctx, location)
 	trackable := config.shards[configurationShard(estimate.TrackableId)].trackables[estimate.TrackableId]
 	provider := config.shards[configurationShard(location.ProviderId)].providers[location.ProviderId]
@@ -36,6 +51,9 @@ func fenceEvaluations(ctx context.Context, estimate *streampb.MotionEstimate, ac
 		current[candidate.Id.String()] = struct{}{}
 	}
 	for _, id := range activeFenceIDs {
+		if _, present := config.geometry.fences[id]; present && config.geometry.fenceOwners[id] != workspace {
+			continue
+		}
 		current[id] = struct{}{}
 	}
 
@@ -54,6 +72,7 @@ func fenceEvaluations(ctx context.Context, estimate *streampb.MotionEstimate, ac
 			FenceId: id, TrackableId: estimate.TrackableId, AssetSequence: estimate.Sequence,
 			ConfigurationRevision: config.revision, TopologyVersion: fenceTopologyVersion,
 			ProcessedAtUnixNano: processedAt,
+			WorkspaceId:         workspace,
 		}
 		if !exists || !hub.FenceFloorMatches(fence, location) {
 			input.Action = streampb.FenceEvaluation_ACTION_CANCEL

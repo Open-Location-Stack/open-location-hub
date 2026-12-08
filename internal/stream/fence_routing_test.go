@@ -107,6 +107,57 @@ func TestFenceRouterWrapsTrackableExtentAtAntimeridian(t *testing.T) {
 	}
 }
 
+func TestWorkspaceFenceRoutingActivatesOwnershipWithTheRevision(t *testing.T) {
+	t.Parallel()
+	const workspace = "gps"
+	const asset = "00000000-0000-4000-8000-000000000201"
+	legacy := routingTestFence(t, 0, 100)
+	own := routingTestFence(t, 0, 100)
+	foreign := routingTestFence(t, 0, 100)
+	old := routingTestConfig(legacy)
+	row := func(kind, id, owner string, payload any) *streampb.ConfigurationRevision_Change {
+		t.Helper()
+		encoded, err := json.Marshal(map[string]any{"id": id, "payload": payload, "workspace_id": owner})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &streampb.ConfigurationRevision_Change{ResourceKind: kind, Operation: "INSERT", CurrentJson: encoded}
+	}
+	changes, err := decodeLocatingChanges([]*streampb.ConfigurationRevision_Change{
+		row("location_provider", workspace, workspace, gen.LocationProvider{Id: workspace, Type: "gps"}),
+		row("trackable", asset, workspace, map[string]any{"id": asset, "type": "virtual"}),
+		row("fence", own.Id.String(), workspace, own),
+		row("fence", foreign.Id.String(), "workspace-b", foreign),
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := old.withChanges(8, changes)
+	if prior, ok := old.workspaceForAsset(workspace, asset); !ok || prior != "" {
+		t.Fatal("activation changed the previous snapshot")
+	}
+	estimate := routingTestEstimate(t, asset, 1, 0, nil)
+	estimate.WorkspaceId = workspace
+	processed := time.Unix(1700000000, 0).UnixNano()
+	// Restore an active foreign candidate as well as a completely overlapping fence.
+	inputs, err := fenceEvaluations(t.Context(), estimate, []string{foreign.Id.String()}, config, processed)
+	if err != nil || len(inputs) != 1 || inputs[0].FenceId != own.Id.String() || inputs[0].GetWorkspaceId() != workspace {
+		t.Fatalf("expected a single owned fence evaluation, got %v, %v", inputs, err)
+	}
+	estimate.WorkspaceId = "workspace-b"
+	if inputs, err := fenceEvaluations(t.Context(), estimate, nil, config, processed); err != nil || len(inputs) != 0 {
+		t.Fatalf("mismatched estimate ownership produced a fence evaluation: %v, %v", inputs, err)
+	}
+	watch := &ConfigurationWatch{}
+	watch.cache.Store(config.withChanges(9, []locatingChange{{kind: "fence", id: own.Id.String(), remove: true}}))
+	worker := &GeofenceProcessor{configuration: watch}
+	deadline := &streampb.FenceEvaluation{Action: streampb.FenceEvaluation_ACTION_DEADLINE, WorkspaceId: workspace}
+	next, events, reason, err := worker.evaluateMembership(deadline, &fenceMembership{observation: inputs[0]})
+	if err != nil || next != nil || len(events) != 0 || reason != "workspace_mismatch" {
+		t.Fatalf("a retired fence deadline should clear its membership without events: %v, %v, %s, %v", next, events, reason, err)
+	}
+}
+
 func routingTestFence(t *testing.T, longitude, radiusMetres float64) gen.Fence {
 	t.Helper()
 	fence := gen.Fence{Id: uuid.New(), Radius: (*gen.PositiveNumber)(&radiusMetres)}

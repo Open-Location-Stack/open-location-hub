@@ -14,9 +14,24 @@ import (
 )
 
 type fenceConfiguration struct {
-	zones   map[string]gen.Zone
-	fences  map[string]gen.Fence
-	catalog *hub.FenceCatalog
+	zones       map[string]gen.Zone
+	fences      map[string]gen.Fence
+	zoneOwners  map[string]string
+	fenceOwners map[string]string
+	catalog     *hub.FenceCatalog
+	owned       map[string]*hub.FenceCatalog
+}
+
+var emptyFenceCatalog = hub.NewFenceCatalog(nil, nil)
+
+func (f *fenceConfiguration) catalogForWorkspace(workspace string) *hub.FenceCatalog {
+	if workspace == "" {
+		return f.catalog
+	}
+	if catalog := f.owned[workspace]; catalog != nil {
+		return catalog
+	}
+	return emptyFenceCatalog
 }
 
 func loadFenceConfiguration(ctx context.Context, q *sqlcgen.Queries, includeFences bool) (*fenceConfiguration, error) {
@@ -32,6 +47,7 @@ func loadFenceConfiguration(ctx context.Context, q *sqlcgen.Queries, includeFenc
 			return nil, err
 		}
 		geometry.zones[id] = zone
+		setWorkspace(&geometry.zoneOwners, id, row.WorkspaceID.String)
 	}
 	if includeFences {
 		fences, err := q.ListFences(ctx)
@@ -46,6 +62,7 @@ func loadFenceConfiguration(ctx context.Context, q *sqlcgen.Queries, includeFenc
 				return nil, err
 			}
 			geometry.fences[id] = fence
+			setWorkspace(&geometry.fenceOwners, id, row.WorkspaceID.String)
 		}
 	}
 	geometry.rebuild()
@@ -77,22 +94,28 @@ func (f *fenceConfiguration) withChanges(changes []locatingChange) *fenceConfigu
 		case "zone":
 			if !updateZones {
 				next.zones = maps.Clone(next.zones)
+				next.zoneOwners = maps.Clone(next.zoneOwners)
 				updateZones = true
 			}
 			if change.remove {
 				delete(next.zones, change.id)
+				delete(next.zoneOwners, change.id)
 			} else {
 				next.zones[change.id] = change.zone
+				setWorkspace(&next.zoneOwners, change.id, change.workspace)
 			}
 		case "fence":
 			if !updateFences {
 				next.fences = maps.Clone(next.fences)
+				next.fenceOwners = maps.Clone(next.fenceOwners)
 				updateFences = true
 			}
 			if change.remove {
 				delete(next.fences, change.id)
+				delete(next.fenceOwners, change.id)
 			} else {
 				next.fences[change.id] = change.fence
+				setWorkspace(&next.fenceOwners, change.id, change.workspace)
 			}
 		}
 	}
@@ -105,13 +128,26 @@ func (f *fenceConfiguration) withChanges(changes []locatingChange) *fenceConfigu
 
 func (f *fenceConfiguration) rebuild() {
 	// Order construction so overlapping bounds have repeatable indexing behavior.
-	zones := make([]gen.Zone, 0, len(f.zones))
+	zones := make(map[string][]gen.Zone)
 	for _, id := range slices.Sorted(maps.Keys(f.zones)) {
-		zones = append(zones, f.zones[id])
+		owner := f.zoneOwners[id]
+		zones[owner] = append(zones[owner], f.zones[id])
 	}
-	fences := make([]gen.Fence, 0, len(f.fences))
+	fences := make(map[string][]gen.Fence)
 	for _, id := range slices.Sorted(maps.Keys(f.fences)) {
-		fences = append(fences, f.fences[id])
+		owner := f.fenceOwners[id]
+		fences[owner] = append(fences[owner], f.fences[id])
 	}
-	f.catalog = hub.NewFenceCatalog(zones, fences)
+	f.catalog = hub.NewFenceCatalog(zones[""], fences[""])
+	f.owned = make(map[string]*hub.FenceCatalog)
+	for owner, ownedZones := range zones {
+		if owner != "" {
+			f.owned[owner] = hub.NewFenceCatalog(ownedZones, fences[owner])
+		}
+	}
+	for owner, ownedFences := range fences {
+		if owner != "" && f.owned[owner] == nil {
+			f.owned[owner] = hub.NewFenceCatalog(nil, ownedFences)
+		}
+	}
 }

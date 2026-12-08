@@ -403,6 +403,8 @@ type MotionEstimate struct {
 	// estimated position from the same configuration revision. Omitted for
 	// native WGS84 locations and when no valid projection is available.
 	Wgs84Position []float64 `protobuf:"fixed64,14,rep,packed,name=wgs84_position,json=wgs84Position,proto3" json:"wgs84_position,omitempty"`
+	// Authoritative operator-provisioned owner. Empty identifies legacy unowned state.
+	WorkspaceId   string `protobuf:"bytes,15,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -535,6 +537,13 @@ func (x *MotionEstimate) GetWgs84Position() []float64 {
 	return nil
 }
 
+func (x *MotionEstimate) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
 // EstimateCheckpoint is current state materialized by asset. Its compact-only
 // topic is co-partitioned with the asset input topic. The last record per key
 // survives expiry of the event topics.
@@ -549,6 +558,7 @@ type EstimateCheckpoint struct {
 	Candidates          []*AssetInput              `protobuf:"bytes,7,rep,name=candidates,proto3" json:"candidates,omitempty"`
 	SelectedInputId     []byte                     `protobuf:"bytes,8,opt,name=selected_input_id,json=selectedInputId,proto3" json:"selected_input_id,omitempty"`
 	EvaluatedAtUnixNano int64                      `protobuf:"varint,9,opt,name=evaluated_at_unix_nano,json=evaluatedAtUnixNano,proto3" json:"evaluated_at_unix_nano,omitempty"`
+	WorkspaceId         string                     `protobuf:"bytes,12,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -646,6 +656,13 @@ func (x *EstimateCheckpoint) GetEvaluatedAtUnixNano() int64 {
 	return 0
 }
 
+func (x *EstimateCheckpoint) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
 // EstimatorFrontier binds a partition's materialized state to the exact input
 // generation and next offset committed with it.
 type EstimatorFrontier struct {
@@ -740,8 +757,10 @@ type FenceEvaluation struct {
 	ExitDelayNanos        int64                  `protobuf:"varint,18,opt,name=exit_delay_nanos,json=exitDelayNanos,proto3" json:"exit_delay_nanos,omitempty"`
 	Action                FenceEvaluation_Action `protobuf:"varint,19,opt,name=action,proto3,enum=locationhub.stream.v1.FenceEvaluation_Action" json:"action,omitempty"`
 	DeadlineGeneration    []byte                 `protobuf:"bytes,20,opt,name=deadline_generation,json=deadlineGeneration,proto3" json:"deadline_generation,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// The workspace that owns both the trackable and fence in this membership.
+	WorkspaceId   string `protobuf:"bytes,21,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FenceEvaluation) Reset() {
@@ -912,6 +931,13 @@ func (x *FenceEvaluation) GetDeadlineGeneration() []byte {
 		return x.DeadlineGeneration
 	}
 	return nil
+}
+
+func (x *FenceEvaluation) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
 }
 
 // FenceMembershipCheckpoint materializes one active membership and its timers.
@@ -2053,7 +2079,7 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12!\n" +
 	"\ftrackable_id\x18\x03 \x01(\tR\vtrackableId\x12D\n" +
-	"\vobservation\x18\x04 \x01(\v2\".locationhub.stream.v1.ObservationR\vobservation\"\x93\x05\n" +
+	"\vobservation\x18\x04 \x01(\v2\".locationhub.stream.v1.ObservationR\vobservation\"\xb6\x05\n" +
 	"\x0eMotionEstimate\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12$\n" +
@@ -2069,8 +2095,9 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\ffilter_reset\x18\v \x01(\bR\vfilterReset\x12:\n" +
 	"\x16configuration_revision\x18\f \x01(\x03H\x00R\x15configurationRevision\x88\x01\x01\x123\n" +
 	"\x16trigger_asset_input_id\x18\r \x01(\fR\x13triggerAssetInputId\x12%\n" +
-	"\x0ewgs84_position\x18\x0e \x03(\x01R\rwgs84PositionB\x19\n" +
-	"\x17_configuration_revision\"\xeb\x04\n" +
+	"\x0ewgs84_position\x18\x0e \x03(\x01R\rwgs84Position\x12!\n" +
+	"\fworkspace_id\x18\x0f \x01(\tR\vworkspaceIdB\x19\n" +
+	"\x17_configuration_revision\"\x8e\x05\n" +
 	"\x12EstimateCheckpoint\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x121\n" +
@@ -2082,7 +2109,8 @@ const file_observation_v1_proto_rawDesc = "" +
 	"candidates\x18\a \x03(\v2!.locationhub.stream.v1.AssetInputR\n" +
 	"candidates\x12*\n" +
 	"\x11selected_input_id\x18\b \x01(\fR\x0fselectedInputId\x123\n" +
-	"\x16evaluated_at_unix_nano\x18\t \x01(\x03R\x13evaluatedAtUnixNano\x1a\xb8\x01\n" +
+	"\x16evaluated_at_unix_nano\x18\t \x01(\x03R\x13evaluatedAtUnixNano\x12!\n" +
+	"\fworkspace_id\x18\f \x01(\tR\vworkspaceId\x1a\xb8\x01\n" +
 	"\x04Axis\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x01R\bposition\x12\x1a\n" +
 	"\bvelocity\x18\x02 \x01(\x01R\bvelocity\x12+\n" +
@@ -2098,7 +2126,7 @@ const file_observation_v1_proto_rawDesc = "" +
 	"nextOffset\x12/\n" +
 	"\x13configuration_aware\x18\x03 \x01(\bR\x12configurationAware\x125\n" +
 	"\x16configuration_revision\x18\x04 \x01(\x03R\x15configurationRevisionJ\x04\b\x05\x10\n" +
-	"\"\xe1\a\n" +
+	"\"\x84\b\n" +
 	"\x0fFenceEvaluation\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12\x1f\n" +
@@ -2122,7 +2150,8 @@ const file_observation_v1_proto_rawDesc = "" +
 	"\x17tolerance_timeout_nanos\x18\x11 \x01(\x03R\x15toleranceTimeoutNanos\x12(\n" +
 	"\x10exit_delay_nanos\x18\x12 \x01(\x03R\x0eexitDelayNanos\x12E\n" +
 	"\x06action\x18\x13 \x01(\x0e2-.locationhub.stream.v1.FenceEvaluation.ActionR\x06action\x12/\n" +
-	"\x13deadline_generation\x18\x14 \x01(\fR\x12deadlineGeneration\"]\n" +
+	"\x13deadline_generation\x18\x14 \x01(\fR\x12deadlineGeneration\x12!\n" +
+	"\fworkspace_id\x18\x15 \x01(\tR\vworkspaceId\"]\n" +
 	"\x06Action\x12\x16\n" +
 	"\x12ACTION_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fACTION_EVALUATE\x10\x01\x12\x11\n" +

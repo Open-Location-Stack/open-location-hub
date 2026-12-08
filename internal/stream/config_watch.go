@@ -78,9 +78,27 @@ type locatingConfiguration struct {
 }
 
 type locatingConfigurationShard struct {
-	rules      map[string]locating.Rules
-	providers  map[string]gen.LocationProvider
-	trackables map[string]gen.Trackable
+	rules             map[string]locating.Rules
+	providers         map[string]gen.LocationProvider
+	trackables        map[string]gen.Trackable
+	providerWorkspace map[string]string
+	trackWorkspace    map[string]string
+}
+
+func (c *locatingConfiguration) workspaceForAsset(provider, trackable string) (string, bool) {
+	owner := c.shards[configurationShard(provider)].providerWorkspace[provider]
+	return owner, owner == c.shards[configurationShard(trackable)].trackWorkspace[trackable]
+}
+
+func setWorkspace(owners *map[string]string, id, workspace string) {
+	if workspace == "" {
+		delete(*owners, id)
+		return
+	}
+	if *owners == nil {
+		*owners = make(map[string]string)
+	}
+	(*owners)[id] = workspace
 }
 
 func configurationShard(id string) int {
@@ -223,6 +241,7 @@ func loadLocatingConfiguration(ctx context.Context, db *pgxpool.Pool, hubID stri
 			id := row.ID.String()
 			shard := &snapshot.shards[configurationShard(id)]
 			shard.rules[id] = rules
+			setWorkspace(&shard.trackWorkspace, id, row.WorkspaceID.String)
 			if spatial {
 				if shard.trackables == nil {
 					shard.trackables = make(map[string]gen.Trackable)
@@ -241,7 +260,9 @@ func loadLocatingConfiguration(ctx context.Context, db *pgxpool.Pool, hubID stri
 					return fmt.Errorf("decode provider %s: %w", row.ID, err)
 				}
 			}
-			snapshot.shards[configurationShard(row.ID)].providers[row.ID] = provider
+			shard := &snapshot.shards[configurationShard(row.ID)]
+			shard.providers[row.ID] = provider
+			setWorkspace(&shard.providerWorkspace, row.ID, row.WorkspaceID.String)
 		}
 		snapshot.geometry, err = loadFenceConfiguration(ctx, q, spatial)
 		return err
@@ -375,6 +396,7 @@ func (current *locatingConfiguration) withChanges(revision int64, changes []loca
 		if change.kind == "trackable" {
 			if !updatedRules[index] {
 				shard.rules = maps.Clone(shard.rules)
+				shard.trackWorkspace = maps.Clone(shard.trackWorkspace)
 				if next.geometry != nil && next.geometry.fences != nil {
 					shard.trackables = maps.Clone(shard.trackables)
 					if shard.trackables == nil {
@@ -386,8 +408,10 @@ func (current *locatingConfiguration) withChanges(revision int64, changes []loca
 			if change.remove {
 				delete(shard.rules, change.id)
 				delete(shard.trackables, change.id)
+				delete(shard.trackWorkspace, change.id)
 			} else {
 				shard.rules[change.id] = change.rules
+				setWorkspace(&shard.trackWorkspace, change.id, change.workspace)
 				if shard.trackables != nil {
 					shard.trackables[change.id] = change.trackable
 				}
@@ -396,12 +420,15 @@ func (current *locatingConfiguration) withChanges(revision int64, changes []loca
 		}
 		if !updatedProviders[index] {
 			shard.providers = maps.Clone(shard.providers)
+			shard.providerWorkspace = maps.Clone(shard.providerWorkspace)
 			updatedProviders[index] = true
 		}
 		if change.remove {
 			delete(shard.providers, change.id)
+			delete(shard.providerWorkspace, change.id)
 		} else {
 			shard.providers[change.id] = change.provider
+			setWorkspace(&shard.providerWorkspace, change.id, change.workspace)
 		}
 	}
 	if next.geometry != nil {
@@ -446,6 +473,7 @@ func (a *configAssembly) append(part *streampb.ConfigurationRevisionPart) (*stre
 
 type locatingChange struct {
 	kind, id  string
+	workspace string
 	remove    bool
 	rules     locating.Rules
 	provider  gen.LocationProvider
@@ -472,15 +500,20 @@ func decodeLocatingChanges(rows []*streampb.ConfigurationRevision_Change, spatia
 			return nil, fmt.Errorf("unknown configuration operation for %s", kind)
 		}
 		var entry struct {
-			ID      string          `json:"id"`
-			Type    string          `json:"type"`
-			Name    *string         `json:"name"`
-			Payload json.RawMessage `json:"payload"`
+			ID          string          `json:"id"`
+			Type        string          `json:"type"`
+			Name        *string         `json:"name"`
+			Payload     json.RawMessage `json:"payload"`
+			WorkspaceID string          `json:"workspace_id"`
 		}
 		if err := json.Unmarshal(raw, &entry); err != nil || entry.ID == "" {
 			return nil, fmt.Errorf("invalid %s configuration row", kind)
 		}
+		if kind == "location_provider" && entry.WorkspaceID != "" && entry.WorkspaceID != entry.ID {
+			return nil, fmt.Errorf("owned provider configuration does not match the workspace ID")
+		}
 		change.id = entry.ID
+		change.workspace = entry.WorkspaceID
 		if !change.remove {
 			switch kind {
 			case "trackable":

@@ -293,7 +293,7 @@ func (w *LocationKalmanFilterProcessor) estimateRecord(ctx context.Context, reco
 		return nil, outcome, nil
 	}
 	if configuration != nil && configuration.geometry != nil {
-		if err := projectMotionEstimate(ctx, result, configuration.geometry.catalog); err != nil {
+		if err := projectMotionEstimate(ctx, result, configuration.geometry.catalogForWorkspace(result.GetWorkspaceId())); err != nil {
 			return nil, outcome, err
 		}
 	}

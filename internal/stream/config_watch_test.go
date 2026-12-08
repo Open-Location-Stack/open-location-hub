@@ -129,6 +129,40 @@ func TestConfiguredEstimationUsesRetainedCandidateAfterRulesChange(t *testing.T)
 	}
 }
 
+func TestOwnedEstimateRejectsForeignProviderAndUnownedCheckpoint(t *testing.T) {
+	t.Parallel()
+	const asset = "asset"
+	const workspace = "gps"
+	old := newLocatingConfiguration(10)
+	old.shards[configurationShard(asset)].rules[asset] = nil
+	worker := &LocationKalmanFilterProcessor{
+		configuration: &ConfigurationWatch{hubID: "hub"},
+		retention:     candidateRetention{location: time.Minute, proximity: time.Minute},
+	}
+	start := time.Now()
+	_, legacy, _, err := worker.estimateConfigured(testEstimateInput(t, start, workspace, 8), nil, old)
+	if err != nil || legacy == nil {
+		t.Fatalf("make legacy checkpoint: %v", err)
+	}
+	owned := old.withChanges(11, []locatingChange{
+		{kind: "trackable", id: asset, workspace: workspace},
+		{kind: "location_provider", id: workspace, workspace: workspace},
+		{kind: "location_provider", id: "uwb", workspace: "uwb"},
+	})
+	foreign := testEstimateInput(t, start.Add(time.Second), "uwb", 8.001)
+	if estimate, state, reason, err := worker.estimateConfigured(foreign, nil, owned); estimate != nil || state != nil || reason != "workspace_mismatch" || err != nil {
+		t.Fatalf("foreign provider affected owned estimation: %v, %v, %s, %v", estimate, state, reason, err)
+	}
+	incoming := testEstimateInput(t, start.Add(2*time.Second), workspace, 8.002)
+	if estimate, state, reason, err := worker.estimateConfigured(incoming, legacy, owned); estimate != nil || state != nil || reason != "workspace_checkpoint_mismatch" || err != nil {
+		t.Fatalf("the legacy checkpoint was accepted for an owned asset: %v, %v, %s, %v", estimate, state, reason, err)
+	}
+	estimate, state, _, err := worker.estimateConfigured(incoming, nil, owned)
+	if err != nil || estimate.GetWorkspaceId() != workspace || state == nil || state.checkpoint.GetWorkspaceId() != workspace {
+		t.Fatalf("the owned estimate and checkpoint must carry the workspace: %v, %v, %v", estimate, state, err)
+	}
+}
+
 func findCandidate(checkpoint *streampb.EstimateCheckpoint, input *streampb.AssetInput) *streampb.AssetInput {
 	for _, candidate := range checkpoint.GetCandidates() {
 		if string(candidate.EventId) == string(input.EventId) {

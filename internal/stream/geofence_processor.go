@@ -202,6 +202,7 @@ func (w *GeofenceProcessor) publishDue(ctx context.Context, now time.Time) (time
 			SchemaVersion: 1, EventId: eventID[:], OriginHubId: last.OriginHubId,
 			FenceId: last.FenceId, TrackableId: last.TrackableId, TopologyVersion: fenceTopologyVersion,
 			ProcessedAtUnixNano: at.UnixNano(), Action: streampb.FenceEvaluation_ACTION_DEADLINE, DeadlineGeneration: last.EventId,
+			WorkspaceId: last.GetWorkspaceId(),
 		})
 		if err != nil {
 			w.mu.Unlock()
@@ -272,7 +273,7 @@ func (w *GeofenceProcessor) process(ctx context.Context, fetches kgo.Fetches) er
 				telemetry.RecordQueueWait(ctx, "fence_membership_timer", max(0, started.Sub(time.Unix(0, input.ProcessedAtUnixNano))))
 			}
 			evaluateStarted := time.Now()
-			next, transitions, outcome, err := w.machine.evaluate(input, membership)
+			next, transitions, outcome, err := w.evaluateMembership(input, membership)
 			duration := time.Since(evaluateStarted)
 			telemetry.RecordMachineEvaluation(ctx, "fence_membership", trigger, "stream", outcome, duration, err)
 			telemetry.RecordStreamServiceTime(ctx, "fence_membership", trigger, "fence_membership", "stream", duration)
@@ -324,6 +325,26 @@ func (w *GeofenceProcessor) process(ctx context.Context, fetches kgo.Fetches) er
 		telemetry.RecordStreamHandled(ctx, "fence_membership", result.trigger, "fence_membership", "shadow", result.outcome)
 	}
 	return nil
+}
+
+func (w *GeofenceProcessor) evaluateMembership(input *streampb.FenceEvaluation, previous *fenceMembership) (*fenceMembership, []*streampb.FenceTransition, string, error) {
+	if previous != nil && previous.observation.GetWorkspaceId() != input.GetWorkspaceId() {
+		// A queued hint from a different owner cannot affect the current state.
+		if input.Action == streampb.FenceEvaluation_ACTION_DEADLINE {
+			return previous, nil, "stale_deadline", nil
+		}
+		return nil, nil, "workspace_mismatch", nil
+	}
+	if previous != nil && input.Action == streampb.FenceEvaluation_ACTION_DEADLINE {
+		allowed, err := w.configuration.cache.Load().allowsMembership(previous.observation)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if !allowed {
+			return nil, nil, "workspace_mismatch", nil
+		}
+	}
+	return w.machine.evaluate(input, previous)
 }
 
 func (w *GeofenceProcessor) evaluations(ctx context.Context, configurationDeadline time.Time, record *kgo.Record, previous, updates *partitionMemberships) ([]*streampb.FenceEvaluation, error) {
