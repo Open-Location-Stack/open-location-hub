@@ -198,6 +198,7 @@ func runGatewayAttempt(ctx context.Context, rt runtimeDeps, cfg config.Config, l
 		_ = telemetry.Shutdown(shutdownCtx)
 	}()
 	ctx = observability.WithRuntime(ctx, telemetry)
+	logger = telemetry.WithLogExport(logger)
 	telemetry.RecordDependencyEvent(ctx, "postgres", "init", "success")
 	telemetry.RecordProcessingDuration(ctx, "postgres_init", "postgres", time.Since(postgresStarted))
 

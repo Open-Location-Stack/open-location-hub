@@ -20,12 +20,17 @@ func NewLogger(level string) (*zap.Logger, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if runtime := Global(); runtime.LogsEnabled() {
-		l = l.WithOptions(zap.WrapCore(func(core zapcore.Core) zapcore.Core {
-			return zapcore.NewTee(core, runtime.BridgeCore("github.com/formation-res/open-location-hub"))
-		}))
-	}
 	return l, func() { _ = l.Sync() }, nil
+}
+
+// WithLogExport adds this runtime's OTLP log exporter to the process logger.
+func (r *Runtime) WithLogExport(logger *zap.Logger) *zap.Logger {
+	if !r.LogsEnabled() {
+		return logger
+	}
+	return logger.WithOptions(zap.WrapCore(func(core zapcore.Core) zapcore.Core {
+		return zapcore.NewTee(core, r.BridgeCore("github.com/formation-res/open-location-hub"))
+	}))
 }
 
 // RequestLogger returns middleware that logs method, path, status, and
