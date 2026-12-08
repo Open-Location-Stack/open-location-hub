@@ -7,11 +7,25 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/formation-res/open-location-hub/internal/auth"
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/ingest"
 )
 
 const maxObservationBatch = 1024
+
+func boundIngressProvider(ctx context.Context) string {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok {
+		return ""
+	}
+	scope, _ := principal.Scope()
+	return scope.ProviderID()
+}
+
+func ingressProviderForbidden() *HTTPError {
+	return &HTTPError{Status: http.StatusForbidden, Type: "authorization_failed", Message: "observation provider is outside the caller's scope"}
+}
 
 func (s *Service) validateExplicitTracks(ctx context.Context, locations []gen.Location) error {
 	policy := s.cfg.ExplicitTrackableProviders

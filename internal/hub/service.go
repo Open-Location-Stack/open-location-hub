@@ -1058,11 +1058,18 @@ func (s *Service) ListFenceProviders(ctx context.Context, id openapi_types.UUID)
 	return s.ListFenceProvidersQuery(ctx, id, false)
 }
 
-// ProcessLocations validates, stores, and republishes provider location
-// updates.
+// ProcessLocations checks a bound caller's provider scope across the batch
+// before validating, storing, and republishing provider location updates.
 func (s *Service) ProcessLocations(ctx context.Context, locations []gen.Location) error {
 	if s.UsesDurableIngress() && len(locations) > maxObservationBatch {
 		return badRequest("observation batches may contain at most 1024 items")
+	}
+	if providerID := boundIngressProvider(ctx); providerID != "" {
+		for _, location := range locations {
+			if location.ProviderId != providerID {
+				return ingressProviderForbidden()
+			}
+		}
 	}
 	if err := s.validateExplicitTracks(ctx, locations); err != nil {
 		return err
@@ -1157,11 +1164,18 @@ func trackablesForProvider(trackables []gen.Trackable, providerID string) []gen.
 	return matches
 }
 
-// ProcessProximities validates, resolves, and republishes provider proximity
-// updates.
+// ProcessProximities checks a bound caller's provider scope across the batch
+// before validating, resolving, and republishing provider proximity updates.
 func (s *Service) ProcessProximities(ctx context.Context, proximities []gen.Proximity) error {
 	if s.UsesDurableIngress() && len(proximities) > maxObservationBatch {
 		return badRequest("observation batches may contain at most 1024 items")
+	}
+	if providerID := boundIngressProvider(ctx); providerID != "" {
+		for _, proximity := range proximities {
+			if proximity.ProviderId != providerID {
+				return ingressProviderForbidden()
+			}
+		}
 	}
 	if len(s.cfg.ExplicitTrackableProviders) != 0 {
 		for _, proximity := range proximities {

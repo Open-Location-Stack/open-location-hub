@@ -43,6 +43,15 @@ the production Go gateway, router and estimator. It exercises whole-batch
 rejection, progress past an implicitly associated retained observation,
 projection restore, force refresh and independent post-restart movement.
 
+## Trusted observation publication
+
+When `AUTH_SCOPE_BINDINGS_FILE` is configured, a workspace-bound caller's REST
+or WebSocket location and proximity batch must use exactly its bound provider
+ID on every observation. The Hub rejects out-of-scope batches before metadata
+lookup, event publication, or Kafka append. This check covers the observation's
+provider. Zone and trackable ownership, metadata operations, and live delivery
+have their own shared-hosting requirements.
+
 ## Required for shared hosting
 
 - Resolve workspace and provider grants from the verified caller and a

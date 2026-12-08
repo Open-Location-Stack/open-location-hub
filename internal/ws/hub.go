@@ -459,9 +459,15 @@ func (c *connection) handleMessage(msg wrapper) {
 
 func (c *connection) sendPublicationError(err error) {
 	var failure *hub.HTTPError
-	if errors.As(err, &failure) && failure.Status == http.StatusServiceUnavailable {
-		c.sendError(errIngestUnavailable, err.Error())
-		return
+	if errors.As(err, &failure) {
+		switch {
+		case failure.Status == http.StatusServiceUnavailable:
+			c.sendError(errIngestUnavailable, err.Error())
+			return
+		case failure.Status == http.StatusForbidden && failure.Type == "authorization_failed":
+			c.sendError(errUnauthorized, err.Error())
+			return
+		}
 	}
 	c.sendError(errInvalidPayload, err.Error())
 }

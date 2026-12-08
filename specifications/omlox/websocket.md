@@ -75,6 +75,11 @@ Used when data is sent or delivered on a topic.
 - Clients use `message` to submit data to topics that accept inbound payloads.
 - The hub uses `message` to publish topic data to subscribers.
 
+On `location_updates` and `proximity_updates`, every submitted `provider_id`
+must match a workspace-bound caller's provider exactly. The Hub returns
+`10004` for an out-of-scope provider and rejects the whole publication before
+accepting any item. The topic's publish permission still applies.
+
 Required fields:
 - `event`
 - `topic`

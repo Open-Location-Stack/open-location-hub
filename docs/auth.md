@@ -64,6 +64,12 @@ workspace, provider, and operator scope independently of routing claims and
 request bodies. Resource operations, storage, Kafka processing, and
 live subscriptions still require separate scope enforcement for a shared Hub.
 
+A workspace-bound caller can submit location and proximity observations only
+for its bound provider. The Hub checks every effective provider ID before
+looking up metadata or accepting any observation. REST single-provider writes
+use the path ID, which replaces the ID in the body. An out-of-scope provider
+rejects the entire write with HTTP 403 or WebSocket error `10004`.
+
 ## Authorization Model
 
 Authorization uses a role and ownership based model:
