@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/mqtt"
 	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
+	"github.com/formation-res/open-location-hub/internal/transform"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -438,9 +440,14 @@ func TestDexProviderIsolation(t *testing.T) {
 			token     string
 			longitude float64
 			zoneID    uuid.UUID
+			projected gen.Point
 		}{
 			{provider: auditProviderA, token: suite.readerToken, longitude: 13},
 			{provider: auditProviderB, token: suite.ownerToken, longitude: 13.00005},
+		}
+		origin := gen.Point{Type: "Point"}
+		if err := origin.Coordinates.FromGeoJsonPosition2D(gen.GeoJsonPosition2D{0, 0}); err != nil {
+			t.Fatal(err)
 		}
 		for i := range parties {
 			party := &parties[i]
@@ -453,10 +460,23 @@ func TestDexProviderIsolation(t *testing.T) {
 				t.Fatalf("create %s calibration: status=%d body=%s error=%v", party.provider, status, body, err)
 			}
 			party.zoneID = zone.Id
+			frame, err := transform.NewLocalTransformer(zone)
+			if err != nil {
+				t.Fatalf("load canonical calibration for %s: %v", party.provider, err)
+			}
+			party.projected, err = frame.LocalToWGS84(origin)
+			if err != nil {
+				t.Fatalf("project the origin for %s: %v", party.provider, err)
+			}
 			a.status(t, http.MethodPost, "/v2/zones", party.token, payload, http.StatusConflict)
 		}
 		if parties[0].zoneID == parties[1].zoneID {
 			t.Fatal("two workspace calibrations received the same canonical UUID")
+		}
+		aOrigin, errA := parties[0].projected.Coordinates.AsGeoJsonPosition2D()
+		bOrigin, errB := parties[1].projected.Coordinates.AsGeoJsonPosition2D()
+		if errA != nil || errB != nil || math.Abs(aOrigin[0]-bOrigin[0]) < 0.00002 {
+			t.Fatalf("workspace calibrations must have distinct projected origins: A=%v B=%v", aOrigin, bOrigin)
 		}
 		for _, party := range parties {
 			locationPath := "/v2/providers/" + party.provider + "/location"
@@ -471,11 +491,7 @@ func TestDexProviderIsolation(t *testing.T) {
 			if err := json.Unmarshal(body, &got); err != nil || status != http.StatusOK || got.Crs == nil || *got.Crs != "EPSG:4326" || got.Source != alias {
 				t.Fatalf("project %s location: status=%d body=%s error=%v", party.provider, status, body, err)
 			}
-			want := gen.Point{Type: "Point"}
-			if err := want.Coordinates.FromGeoJsonPosition2D(gen.GeoJsonPosition2D{party.longitude, latitude}); err != nil {
-				t.Fatal(err)
-			}
-			assertPointClose(t, want, got.Position, 0.000001)
+			assertPointClose(t, party.projected, got.Position, 0.000001)
 
 			a.status(t, http.MethodPut, locationPath, suite.adminToken, location, http.StatusBadRequest)
 			location["source"] = party.zoneID.String()
