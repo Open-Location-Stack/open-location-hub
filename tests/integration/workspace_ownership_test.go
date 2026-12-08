@@ -161,4 +161,46 @@ func TestWorkspaceOwnershipConstraintsAndOutbox(t *testing.T) {
 		    AND previous ->> 'id'='56aeca96-89ec-4cd7-87d1-f2e826163904'
 		    AND previous ->> 'workspace_id'='workspace-a' AND current IS NULL
 		)`)
+
+	if _, err := gooseProvider.UpTo(ctx, 8); err != nil {
+		t.Fatalf("migrate to geometry commit receipts: %v", err)
+	}
+	const workspaceReceipts = "public.hub_geometry_commit_receipts WHERE workspace_id='workspace-a'"
+	assert("SELECT count(*)=2 AND count(geometry_revision)=0 FROM " + workspaceReceipts)
+	exec(`
+		GRANT SELECT ON public.hub_geometry_commit_receipts TO ownership_fixture_runtime;
+		SET ROLE ownership_fixture_runtime;
+		BEGIN;
+		UPDATE zones SET payload='{"radius":1.0}' WHERE id='56aeca96-89ec-4cd7-87d1-f2e826163903';
+		UPDATE fences SET payload=payload || '{"name":"dispatch"}' WHERE id='56aeca96-89ec-4cd7-87d1-f2e826163905';
+		COMMIT;
+	`)
+	assert("SELECT count(*)=2 AND count(DISTINCT geometry_revision)=1 AND bool_and(NOT geometry_deleted) FROM " + workspaceReceipts)
+	exec("RESET ROLE")
+	assert(`
+		SELECT EXISTS (
+		  SELECT FROM public.hub_geometry_commit_receipts AS receipt
+		  JOIN public.hub_config_changes AS event ON event.revision=receipt.geometry_revision
+		    AND event.resource_kind=receipt.resource_kind AND event.current->>'id'=receipt.resource_id
+		  WHERE receipt.resource_kind='zone' AND receipt.workspace_id='workspace-a'
+		    AND receipt.geometry_payload_sha256 =
+		        encode(sha256(convert_to('{"radius": 1.0}', 'UTF8')), 'hex')
+		)`)
+	exec(`
+		BEGIN;
+		UPDATE zones SET payload='{"radius":2}' WHERE id='56aeca96-89ec-4cd7-87d1-f2e826163903';
+		ROLLBACK;
+	`)
+	assert("SELECT count(DISTINCT geometry_revision)=1 FROM " + workspaceReceipts)
+	exec(`
+		DELETE FROM public.hub_config_outbox WHERE revision IN (
+		  SELECT geometry_revision FROM public.hub_geometry_commit_receipts WHERE workspace_id='workspace-a');
+	`)
+	assert("SELECT count(*)=2 AND count(DISTINCT geometry_revision)=1 AND count(geometry_payload_sha256)=2 FROM " + workspaceReceipts)
+	exec("SET ROLE ownership_fixture_runtime")
+	exec(`UPDATE zones SET payload='{"radius":1.00}' WHERE id='56aeca96-89ec-4cd7-87d1-f2e826163903'`)
+	assert("SELECT count(DISTINCT geometry_revision)=2 FROM " + workspaceReceipts)
+	exec(`DELETE FROM fences WHERE id='56aeca96-89ec-4cd7-87d1-f2e826163905'`)
+	assert("SELECT count(*)=2 AND count(DISTINCT geometry_revision)=2 AND count(geometry_payload_sha256)=1 FROM " + workspaceReceipts)
+	assert("SELECT geometry_deleted AND geometry_payload_sha256 IS NULL FROM " + workspaceReceipts + " AND resource_kind='fence'")
 }

@@ -11,6 +11,7 @@ admin@example.com:
     publish: {location_updates: true, proximity_updates: true}
 
 reader@example.com: &workspace_capabilities
+  /v2/geometry/configuration-revisions: [READ_ANY]
   /v2/providers: [CREATE_ANY, READ_ANY]
   /v2/providers/*: [READ_ANY, UPDATE_ANY, DELETE_ANY]
   /v2/zones: [CREATE_ANY, READ_ANY]

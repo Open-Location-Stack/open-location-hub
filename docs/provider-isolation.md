@@ -91,6 +91,35 @@ Unscoped source lookup accepts an exact zone UUID or an unowned zone's
 `foreign_id`. Legacy installations keep a single alias namespace for unowned
 geometry.
 
+### Geometry commit receipts
+
+The Agent can read one snapshot of specific workspace zones and fences through
+`GET /v2/geometry/configuration-revisions`. Supply 1 to 64 exact UUIDs using
+repeated `zone_id` and `fence_id` parameters. Each resource kind can use a UUID
+once. An unknown, foreign, or unowned UUID returns HTTP 404 for the entire
+request.
+
+Use the Agent's exact issuer and subject in `AUTH_SCOPE_BINDINGS_FILE` with its
+`workspace_id` and `"geometry_revision_reader": true`. Grant that Agent role
+`READ_ANY` on the exact `/v2/geometry/configuration-revisions` path. Broad
+route rules and operator bindings do not grant commit readback.
+
+Each current or deleted receipt records the Hub configuration transaction
+that changed the named resource. It survives pruning the configuration outbox
+and only advances when that resource has another commit. Owned resources
+created before receipt tracking return `unrecorded` until a change is
+recorded. The Hub publishes no installation-wide head through this endpoint.
+
+For a current resource, `payload_sha256` is the lowercase hex SHA-256 of the UTF-8 bytes
+of the persisted `payload` after PostgreSQL renders its `jsonb` value as text.
+For example, the digest expression is
+`encode(sha256(convert_to(payload::text, 'UTF8')), 'hex')`. Apply it to the
+expected normalized Hub payload, including any persisted defaults and field
+representations. Tombstones have a revision and omit the digest. A receipt
+identifies committed content and remains valid evidence only for the versions
+in that snapshot. Confirm the matching stream event separately before relying
+on the Kafka processors to have applied the revision.
+
 ## Live WebSocket subscriptions
 
 Each workspace subscription binds to the verified token and expires with it.

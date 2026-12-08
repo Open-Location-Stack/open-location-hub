@@ -137,6 +137,45 @@ func (e GeoJSONFeatureCollectionType) Valid() bool {
 	}
 }
 
+// Defines values for GeometryConfigurationRevisionResourceKind.
+const (
+	GeometryConfigurationRevisionResourceKindFence GeometryConfigurationRevisionResourceKind = "fence"
+	GeometryConfigurationRevisionResourceKindZone  GeometryConfigurationRevisionResourceKind = "zone"
+)
+
+// Valid indicates whether the value is a known member of the GeometryConfigurationRevisionResourceKind enum.
+func (e GeometryConfigurationRevisionResourceKind) Valid() bool {
+	switch e {
+	case GeometryConfigurationRevisionResourceKindFence:
+		return true
+	case GeometryConfigurationRevisionResourceKindZone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GeometryConfigurationRevisionState.
+const (
+	Current    GeometryConfigurationRevisionState = "current"
+	Deleted    GeometryConfigurationRevisionState = "deleted"
+	Unrecorded GeometryConfigurationRevisionState = "unrecorded"
+)
+
+// Valid indicates whether the value is a known member of the GeometryConfigurationRevisionState enum.
+func (e GeometryConfigurationRevisionState) Valid() bool {
+	switch e {
+	case Current:
+		return true
+	case Deleted:
+		return true
+	case Unrecorded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JsonRpcErrorResponseJsonrpc.
 const (
 	JsonRpcErrorResponseJsonrpcN20 JsonRpcErrorResponseJsonrpc = "2.0"
@@ -542,6 +581,27 @@ type GeoJsonPosition2D = []float64
 
 // GeoJsonPosition3D GeoJSON 3D coordinate tuple in `[x, y, z]` order.
 type GeoJsonPosition3D = []float64
+
+// GeometryConfigurationRevision defines model for GeometryConfigurationRevision.
+type GeometryConfigurationRevision struct {
+	Id openapi_types.UUID `json:"id"`
+
+	// PayloadSha256 Lowercase SHA-256 of the UTF-8 bytes of the current persisted payload rendered as PostgreSQL jsonb text. The field is present only for the current state.
+	PayloadSha256 *string                                   `json:"payload_sha256,omitempty"`
+	ResourceKind  GeometryConfigurationRevisionResourceKind `json:"resource_kind"`
+
+	// Revision The configuration transaction revision for the selected resource, when recorded.
+	Revision *int64 `json:"revision,omitempty"`
+
+	// State An unrecorded resource has a permanent workspace claim without commit evidence.
+	State GeometryConfigurationRevisionState `json:"state"`
+}
+
+// GeometryConfigurationRevisionResourceKind defines model for GeometryConfigurationRevision.ResourceKind.
+type GeometryConfigurationRevisionResourceKind string
+
+// GeometryConfigurationRevisionState An unrecorded resource has a permanent workspace claim without commit evidence.
+type GeometryConfigurationRevisionState string
 
 // GroundControlPoint One coordinate pair in ground_control_points. Even indexes are WGS84 longitude/latitude; the following odd index is the corresponding local x/y.
 type GroundControlPoint = []float64
@@ -1195,6 +1255,12 @@ type GetFenceProvidersParams struct {
 type GetFenceTrackablesParams struct {
 	// SpatialQuery Use current geometric containment instead of membership maintained by fence timers.
 	SpatialQuery *QuerySpatialQuery `form:"spatial_query,omitempty" json:"spatial_query,omitempty"`
+}
+
+// GetGeometryConfigurationRevisionsParams defines parameters for GetGeometryConfigurationRevisions.
+type GetGeometryConfigurationRevisionsParams struct {
+	ZoneId  *[]openapi_types.UUID `form:"zone_id,omitempty" json:"zone_id,omitempty"`
+	FenceId *[]openapi_types.UUID `form:"fence_id,omitempty" json:"fence_id,omitempty"`
 }
 
 // GetProviderLocationsParams defines parameters for GetProviderLocations.
@@ -2962,6 +3028,9 @@ type ServerInterface interface {
 	// GetFenceTrackables List trackables inside the fence
 	// (GET /v2/fences/{fenceId}/trackables)
 	GetFenceTrackables(w http.ResponseWriter, r *http.Request, fenceId FenceId, params GetFenceTrackablesParams)
+	// GetGeometryConfigurationRevisions Read committed revisions for exact workspace geometry
+	// (GET /v2/geometry/configuration-revisions)
+	GetGeometryConfigurationRevisions(w http.ResponseWriter, r *http.Request, params GetGeometryConfigurationRevisionsParams)
 	// DeleteProviders Delete all providers
 	// (DELETE /v2/providers)
 	DeleteProviders(w http.ResponseWriter, r *http.Request)
@@ -3163,6 +3232,12 @@ func (_ Unimplemented) GetFenceProviders(w http.ResponseWriter, r *http.Request,
 // GetFenceTrackables List trackables inside the fence
 // (GET /v2/fences/{fenceId}/trackables)
 func (_ Unimplemented) GetFenceTrackables(w http.ResponseWriter, r *http.Request, fenceId FenceId, params GetFenceTrackablesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetGeometryConfigurationRevisions Read committed revisions for exact workspace geometry
+// (GET /v2/geometry/configuration-revisions)
+func (_ Unimplemented) GetGeometryConfigurationRevisions(w http.ResponseWriter, r *http.Request, params GetGeometryConfigurationRevisionsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3932,6 +4007,52 @@ func (siw *ServerInterfaceWrapper) GetFenceTrackables(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetFenceTrackables(w, r, fenceId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGeometryConfigurationRevisions operation middleware
+func (siw *ServerInterfaceWrapper) GetGeometryConfigurationRevisions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetGeometryConfigurationRevisionsParams
+
+	// ------------- Optional query parameter "zone_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "zone_id", r.URL.Query(), &params.ZoneId, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "zone_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "zone_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "fence_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "fence_id", r.URL.Query(), &params.FenceId, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "fence_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fence_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGeometryConfigurationRevisions(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5376,6 +5497,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	}
 
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v2/geometry/configuration-revisions", wrapper.GetGeometryConfigurationRevisions)
+	})
+	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/v2/zones", wrapper.DeleteZones)
 	})
 	r.Group(func(r chi.Router) {
@@ -6165,6 +6289,84 @@ func (response GetFenceTrackables200JSONResponse) VisitGetFenceTrackablesRespons
 type GetFenceTrackables404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response GetFenceTrackables404JSONResponse) VisitGetFenceTrackablesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGeometryConfigurationRevisionsRequestObject struct {
+	Params GetGeometryConfigurationRevisionsParams
+}
+
+type GetGeometryConfigurationRevisionsResponseObject interface {
+	VisitGetGeometryConfigurationRevisionsResponse(w http.ResponseWriter) error
+}
+
+type GetGeometryConfigurationRevisions200JSONResponse []GeometryConfigurationRevision
+
+func (response GetGeometryConfigurationRevisions200JSONResponse) VisitGetGeometryConfigurationRevisionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGeometryConfigurationRevisions400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetGeometryConfigurationRevisions400JSONResponse) VisitGetGeometryConfigurationRevisionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGeometryConfigurationRevisions401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetGeometryConfigurationRevisions401JSONResponse) VisitGetGeometryConfigurationRevisionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGeometryConfigurationRevisions403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetGeometryConfigurationRevisions403JSONResponse) VisitGetGeometryConfigurationRevisionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGeometryConfigurationRevisions404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetGeometryConfigurationRevisions404JSONResponse) VisitGetGeometryConfigurationRevisionsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -8910,6 +9112,9 @@ type StrictServerInterface interface {
 	// GetFenceTrackables List trackables inside the fence
 	// (GET /v2/fences/{fenceId}/trackables)
 	GetFenceTrackables(ctx context.Context, request GetFenceTrackablesRequestObject) (GetFenceTrackablesResponseObject, error)
+	// GetGeometryConfigurationRevisions Read committed revisions for exact workspace geometry
+	// (GET /v2/geometry/configuration-revisions)
+	GetGeometryConfigurationRevisions(ctx context.Context, request GetGeometryConfigurationRevisionsRequestObject) (GetGeometryConfigurationRevisionsResponseObject, error)
 	// DeleteProviders Delete all providers
 	// (DELETE /v2/providers)
 	DeleteProviders(ctx context.Context, request DeleteProvidersRequestObject) (DeleteProvidersResponseObject, error)
@@ -9378,6 +9583,32 @@ func (sh *strictHandler) GetFenceTrackables(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetFenceTrackablesResponseObject); ok {
 		if err := validResponse.VisitGetFenceTrackablesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGeometryConfigurationRevisions operation middleware
+func (sh *strictHandler) GetGeometryConfigurationRevisions(w http.ResponseWriter, r *http.Request, params GetGeometryConfigurationRevisionsParams) {
+	var request GetGeometryConfigurationRevisionsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetGeometryConfigurationRevisions(ctx, request.(GetGeometryConfigurationRevisionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGeometryConfigurationRevisions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGeometryConfigurationRevisionsResponseObject); ok {
+		if err := validResponse.VisitGetGeometryConfigurationRevisionsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

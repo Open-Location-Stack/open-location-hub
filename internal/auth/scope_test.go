@@ -19,7 +19,8 @@ func TestAuthenticatorBindsTrustedScopeAfterJWTVerification(t *testing.T) {
 	const issuer = "https://identity.example.com"
 	privateKey, publicKey := makeKeypair(t)
 	path := writeScopeBindings(t, `[
-		{"issuer":"https://identity.example.com","subject":"agent-a","workspace_id":"workspace-a"},
+		{"issuer":"https://identity.example.com","subject":"agent-a","workspace_id":"workspace-a","geometry_revision_reader":true},
+		{"issuer":"https://identity.example.com","subject":"writer-a","workspace_id":"workspace-a"},
 		{"issuer":"https://identity.example.com","subject":"hub-operator","operator":true}
 	]`)
 	authenticator, err := NewAuthenticator(t.Context(), config.AuthConfig{
@@ -32,15 +33,16 @@ func TestAuthenticatorBindsTrustedScopeAfterJWTVerification(t *testing.T) {
 		t.Fatalf("instantiate authenticator: %v", err)
 	}
 	for _, tt := range []struct {
-		name      string
-		subject   string
-		issuer    string
-		audience  string
-		workspace string
-		operator  bool
-		status    int
+		name                     string
+		subject                  string
+		issuer                   string
+		audience                 string
+		workspace                string
+		operator, revisionReader bool
+		status                   int
 	}{
-		{name: "workspace", subject: "agent-a", issuer: issuer, workspace: "workspace-a"},
+		{name: "workspace revision reader", subject: "agent-a", issuer: issuer, workspace: "workspace-a", revisionReader: true},
+		{name: "workspace writer", subject: "writer-a", issuer: issuer, workspace: "workspace-a"},
 		{name: "operator", subject: "hub-operator", issuer: issuer, operator: true},
 		{name: "unknown", subject: "agent-b", issuer: issuer, status: http.StatusForbidden},
 		{name: "missing subject", issuer: issuer, status: http.StatusForbidden},
@@ -52,7 +54,7 @@ func TestAuthenticatorBindsTrustedScopeAfterJWTVerification(t *testing.T) {
 			claims := jwt.MapClaims{
 				"iss": tt.issuer, "aud": "hub", "exp": time.Now().Add(time.Hour).Unix(),
 				"groups": []string{"agent"}, "workspace_id": "workspace-b",
-				"provider_id": "provider-b", "operator": true,
+				"provider_id": "provider-b", "operator": true, "geometry_revision_reader": true,
 			}
 			if tt.subject != "" {
 				claims["sub"] = tt.subject
@@ -80,8 +82,27 @@ func TestAuthenticatorBindsTrustedScopeAfterJWTVerification(t *testing.T) {
 			if !ok || scope.WorkspaceID() != tt.workspace || scope.ProviderID() != tt.workspace || scope.IsOperator() != tt.operator {
 				t.Fatalf("unexpected scope: %+v, bound=%v", scope, ok)
 			}
+			if scope.CanReadGeometryRevisions() != tt.revisionReader {
+				t.Fatal("revision grant did not come from the trusted scope binding")
+			}
 			if !slices.Equal(principal.Roles, []string{"agent"}) {
 				t.Fatalf("unexpected roles: %v", principal.Roles)
+			}
+			if !tt.revisionReader {
+				return
+			}
+			request, err := http.NewRequest(http.MethodGet, geometryConfigurationRevisionsPath, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			read := map[Permission]struct{}{ReadAny: {}}
+			registry := &Registry{roles: map[string]rolePolicy{"agent": {Routes: []Rule{{Pattern: "/v2/*", Permissions: read}}}}}
+			if err := registry.Authorize(request, principal); err == nil {
+				t.Fatal("wildcard role authorized geometry commit readback")
+			}
+			registry.roles["agent"] = rolePolicy{Routes: []Rule{{Pattern: geometryConfigurationRevisionsPath, Permissions: read}}}
+			if err := registry.Authorize(request, principal); err != nil {
+				t.Fatalf("explicit route grant rejected: %v", err)
 			}
 		})
 	}
@@ -100,6 +121,7 @@ func TestScopeBindingsRejectInvalidFiles(t *testing.T) {
 		{"case variant key", `[{"Issuer":"https://identity.example.com","subject":"agent-a","operator":true}]`, "exact, unique field names"},
 		{"issuer outside trust", `[{"issuer":"https://other.example.com","subject":"agent-a","operator":true}]`, "requires AUTH_ISSUER"},
 		{"ambiguous operator", `[{"issuer":"https://identity.example.com","subject":"agent-a","workspace_id":"workspace-a","operator":true}]`, "requires a workspace_id or operator"},
+		{"operator revision reader", `[{"issuer":"https://identity.example.com","subject":"agent-a","operator":true,"geometry_revision_reader":true}]`, "geometry_revision_reader requires a workspace_id"},
 		{"empty scope", `[{"issuer":"https://identity.example.com","subject":"agent-a"}]`, "requires a workspace_id or operator"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

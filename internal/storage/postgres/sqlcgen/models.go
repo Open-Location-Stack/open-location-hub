@@ -47,6 +47,15 @@ type HubDeploymentBinding struct {
 	HubID        pgtype.UUID
 }
 
+type HubGeometryCommitReceipt struct {
+	WorkspaceID           string
+	ResourceKind          string
+	ResourceID            string
+	GeometryRevision      pgtype.Int8
+	GeometryDeleted       pgtype.Bool
+	GeometryPayloadSha256 pgtype.Text
+}
+
 type HubMetadatum struct {
 	SingletonID int16
 	HubID       pgtype.UUID
@@ -56,9 +65,12 @@ type HubMetadatum struct {
 }
 
 type HubResourceOwnershipClaim struct {
-	ResourceKind string
-	ResourceID   string
-	WorkspaceID  string
+	ResourceKind          string
+	ResourceID            string
+	WorkspaceID           string
+	GeometryRevision      pgtype.Int8
+	GeometryDeleted       pgtype.Bool
+	GeometryPayloadSha256 pgtype.Text
 }
 
 type Provider struct {

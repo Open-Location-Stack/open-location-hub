@@ -35,6 +35,54 @@ tags:
   description: Inspect reachable JSON-RPC methods and invoke hub-owned or MQTT-bridged control-plane
     functionality.
 paths:
+  /v2/geometry/configuration-revisions:
+    get:
+      tags: [zones, fences]
+      operationId: getGeometryConfigurationRevisions
+      summary: Read committed revisions for exact workspace geometry
+      description: >
+        Hub extension for an explicitly trusted workspace Agent. Read one PostgreSQL snapshot for 1 to 64
+        exact zone and fence UUIDs. Repeat the query parameter to select additional UUIDs. A request
+        that includes an unknown, unowned, or foreign UUID fails as a whole with HTTP 404.
+        The reader requires an exact route grant and a workspace scope binding with geometry revision access.
+        A revision identifies a Hub configuration transaction for the selected resource. Compare
+        the payload digest against the expected content before using it as a commit receipt.
+      parameters:
+        - name: zone_id
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+              format: uuid
+        - name: fence_id
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+              format: uuid
+      responses:
+        '200':
+          description: The selected geometry revisions, ordered by resource kind and UUID.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/GeometryConfigurationRevision'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /v2/zones:
     get:
       tags: [zones]
@@ -1382,6 +1430,31 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    GeometryConfigurationRevision:
+      type: object
+      required: [resource_kind, id, state]
+      properties:
+        resource_kind:
+          type: string
+          enum: [zone, fence]
+        id:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [current, deleted, unrecorded]
+          description: An unrecorded resource has a permanent workspace claim without commit evidence.
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The configuration transaction revision for the selected resource, when recorded.
+        payload_sha256:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: >
+            Lowercase SHA-256 of the UTF-8 bytes of the current persisted payload rendered as
+            PostgreSQL jsonb text. The field is present only for the current state.
     ErrorResponse:
       type: object
       description: Standard error envelope returned by the REST API.

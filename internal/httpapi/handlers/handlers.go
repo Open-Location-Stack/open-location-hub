@@ -88,6 +88,22 @@ func New(deps Dependencies) *Handler {
 	return &Handler{deps: deps}
 }
 
+type geometryCommitReceiptService interface {
+	GetGeometryConfigurationRevisions(context.Context, gen.GetGeometryConfigurationRevisionsParams) ([]gen.GeometryConfigurationRevision, error)
+}
+
+// GetGeometryConfigurationRevisions returns private commit receipts for exact workspace geometry.
+func (h *Handler) GetGeometryConfigurationRevisions(w http.ResponseWriter, r *http.Request, params gen.GetGeometryConfigurationRevisionsParams) {
+	w.Header().Set("Cache-Control", "no-store")
+	svc, ok := h.deps.Service.(geometryCommitReceiptService)
+	if !ok {
+		writeStubNotImplemented(w, "geometry configuration revisions are unavailable")
+		return
+	}
+	items, err := svc.GetGeometryConfigurationRevisions(r.Context(), params)
+	writeJSONOrError(w, items, err, http.StatusOK)
+}
+
 func (h *Handler) ListZones(w http.ResponseWriter, r *http.Request, _ gen.ListZonesParams) {
 	items, err := h.deps.Service.ListZones(r.Context())
 	items = filterZones(items, r.URL.Query().Get("foreign_id"))

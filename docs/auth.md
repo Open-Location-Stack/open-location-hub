@@ -57,6 +57,10 @@ the same operation permissions as other identities. The Hub rejects a missing,
 empty, or invalid bindings file during startup. Leave the setting unset to
 disable identity binding.
 
+Set `geometry_revision_reader` on a dedicated Agent's workspace binding and
+grant its role the exact geometry commit readback route. See
+[geometry commit receipts](provider-isolation.md#geometry-commit-receipts).
+
 REST requests and WebSocket messages use the same binding check after JWT
 verification. A verified identity without a binding receives HTTP 403 or the
 corresponding WebSocket authorization error. The bindings file defines the

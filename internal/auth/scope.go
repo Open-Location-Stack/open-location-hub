@@ -11,8 +11,9 @@ import (
 
 // Scope describes the trusted workspace or installation operator for a principal.
 type Scope struct {
-	workspaceID string
-	operator    bool
+	workspaceID            string
+	operator               bool
+	geometryRevisionReader bool
 }
 
 // WorkspaceID is the bound FORMATION workspace, or empty for an operator.
@@ -24,16 +25,22 @@ func (s Scope) ProviderID() string { return s.workspaceID }
 // IsOperator reports whether this principal has an installation operator binding.
 func (s Scope) IsOperator() bool { return s.operator }
 
+// CanReadGeometryRevisions reports whether the trusted workspace binding grants commit readback.
+func (s Scope) CanReadGeometryRevisions() bool {
+	return s.workspaceID != "" && s.geometryRevisionReader
+}
+
 type scopeIdentity struct {
 	issuer  string
 	subject string
 }
 
 type scopeBinding struct {
-	Issuer      string `json:"issuer"`
-	Subject     string `json:"subject"`
-	WorkspaceID string `json:"workspace_id"`
-	Operator    bool   `json:"operator"`
+	Issuer                 string `json:"issuer"`
+	Subject                string `json:"subject"`
+	WorkspaceID            string `json:"workspace_id"`
+	Operator               bool   `json:"operator"`
+	GeometryRevisionReader bool   `json:"geometry_revision_reader"`
 }
 
 type scopedAuthenticator struct {
@@ -78,11 +85,16 @@ func loadScopeBindings(path, issuer string) (map[scopeIdentity]Scope, error) {
 		if (row.Operator && row.WorkspaceID != "") || (!row.Operator && !validBindingIdentifier(row.WorkspaceID)) {
 			return nil, fmt.Errorf("scope binding %d requires a workspace_id or operator: true", i+1)
 		}
+		if row.GeometryRevisionReader && row.Operator {
+			return nil, fmt.Errorf("scope binding %d geometry_revision_reader requires a workspace_id", i+1)
+		}
 		identity := scopeIdentity{issuer: row.Issuer, subject: row.Subject}
 		if _, ok := bindings[identity]; ok {
 			return nil, fmt.Errorf("scope binding %d repeats an issuer and subject", i+1)
 		}
-		bindings[identity] = Scope{workspaceID: row.WorkspaceID, operator: row.Operator}
+		bindings[identity] = Scope{
+			workspaceID: row.WorkspaceID, operator: row.Operator, geometryRevisionReader: row.GeometryRevisionReader,
+		}
 	}
 	return bindings, nil
 }

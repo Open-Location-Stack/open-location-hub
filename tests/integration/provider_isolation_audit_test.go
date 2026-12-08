@@ -432,6 +432,31 @@ func TestDexProviderIsolation(t *testing.T) {
 			t.Error("reprocessing the workspace provider moved the first asset to the second asset's latest position")
 		}
 	})
+	t.Run("geometry_commit_readback_requires_exact_workspace", func(t *testing.T) {
+		const route = "/v2/geometry/configuration-revisions"
+		path := route + "?zone_id=" + auditZoneA + "&fence_id=" + auditFenceA
+		status, body := a.call(t, http.MethodGet, path, suite.readerToken, nil)
+		var receipts []gen.GeometryConfigurationRevision
+		if err := json.Unmarshal(body, &receipts); err != nil || status != http.StatusOK || len(receipts) != 2 {
+			t.Fatalf("read workspace geometry commits: status=%d body=%s error=%v", status, body, err)
+		}
+		for i, id := range []string{auditFenceA, auditZoneA} {
+			receipt := receipts[i]
+			if receipt.Id.String() != id || receipt.State != gen.Current || receipt.Revision == nil ||
+				receipt.PayloadSha256 == nil || len(*receipt.PayloadSha256) != 64 {
+				t.Fatalf("unexpected receipt: %+v", receipt)
+			}
+		}
+		a.status(t, http.MethodGet, path, suite.ownerToken, nil, http.StatusForbidden)
+		a.status(t, http.MethodGet, path, suite.adminToken, nil, http.StatusForbidden)
+		a.status(t, http.MethodGet, path, "", nil, http.StatusUnauthorized)
+		unknownStatus, unknown := a.call(t, http.MethodGet, path+"&fence_id="+uuid.NewString(), suite.readerToken, nil)
+		foreignStatus, foreign := a.call(t, http.MethodGet, path+"&fence_id="+auditFenceB, suite.readerToken, nil)
+		if unknownStatus != http.StatusNotFound || foreignStatus != unknownStatus || !bytes.Equal(unknown, foreign) {
+			t.Fatalf("mixed foreign and unknown requests returned different results: %d / %d", foreignStatus, unknownStatus)
+		}
+		a.status(t, http.MethodGet, path+"&fence_id="+auditFenceA, suite.readerToken, nil, http.StatusBadRequest)
+	})
 	t.Run("shared_partner_source_projects_in_each_workspace", func(t *testing.T) {
 		const alias = "partner-shared-source"
 		const latitude = 52.0
@@ -543,10 +568,11 @@ func auditLocation(provider, zone, marker string) map[string]any {
 func prepareProviderIsolationFixture(suite *integrationSuite, request *testcontainers.ContainerRequest) error {
 	const bindingPath = "/app/config/auth/provider-isolation-bindings.json"
 	type binding struct {
-		Issuer      string `json:"issuer"`
-		Subject     string `json:"subject"`
-		WorkspaceID string `json:"workspace_id,omitempty"`
-		Operator    bool   `json:"operator,omitempty"`
+		Issuer                 string `json:"issuer"`
+		Subject                string `json:"subject"`
+		WorkspaceID            string `json:"workspace_id,omitempty"`
+		Operator               bool   `json:"operator,omitempty"`
+		GeometryRevisionReader bool   `json:"geometry_revision_reader,omitempty"`
 	}
 	var bindings []binding
 	subjects := make(map[string]bool)
@@ -571,7 +597,10 @@ func prepareProviderIsolationFixture(suite *integrationSuite, request *testconta
 			return fmt.Errorf("Dex did not provide a unique exact fixture identity for %s", fixture.email)
 		}
 		subjects[claims.Subject] = true
-		bindings = append(bindings, binding{claims.Issuer, claims.Subject, fixture.workspace, fixture.workspace == ""})
+		bindings = append(bindings, binding{
+			Issuer: claims.Issuer, Subject: claims.Subject, WorkspaceID: fixture.workspace,
+			Operator: fixture.workspace == "", GeometryRevisionReader: fixture.workspace == auditProviderA,
+		})
 	}
 	content, err := json.Marshal(bindings)
 	if err != nil {
