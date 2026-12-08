@@ -13,7 +13,19 @@ The same token verifier is also used for the OMLOX WebSocket surface, but WebSoc
 
 ## OIDC and JWKS
 
-For `oidc` mode, the hub loads issuer metadata from `AUTH_ISSUER`, discovers the provider JWKS endpoint, and verifies JWT signatures and standard claims. Provider metadata and verifier state are cached and refreshed according to `AUTH_OIDC_REFRESH_TTL` instead of being reloaded on every request.
+The Hub starts without contacting the identity provider or remote key server.
+In `oidc` mode, the first token verification loads metadata for `AUTH_ISSUER`
+and fetches the published signing keys. `static` mode fetches any configured
+remote JWKS URL on demand. In `hybrid` mode, the Hub tries configured PEM keys
+before it attempts to load remote keys.
+
+A request requiring a key the Hub has yet to load can wait up to
+`AUTH_HTTP_TIMEOUT` for the shared fetch. The Hub rejects the token if it still
+cannot verify it. Later requests can retry. A failed refresh has a five-second
+retry delay. Once the Hub has a signing key, it can verify tokens with that key
+while refreshing the JWKS after `AUTH_OIDC_REFRESH_TTL`. A failed refresh keeps
+the last fetched keys. Token expiry, issuer, audience and signature checks
+continue to apply.
 
 Relevant settings:
 

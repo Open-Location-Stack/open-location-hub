@@ -260,8 +260,8 @@ Kafka ingress resolves observations independently.
 - `AUTH_ALLOWED_ALGS` (comma-separated, default `RS256`)
 - `AUTH_STATIC_PUBLIC_KEYS` (comma-separated PEM blocks or JWKS URLs)
 - `AUTH_CLOCK_SKEW` (duration, default `30s`)
-- `AUTH_OIDC_REFRESH_TTL` (duration, default `10m`)
-- `AUTH_HTTP_TIMEOUT` (duration, default `5s`)
+- `AUTH_OIDC_REFRESH_TTL` (duration, default `10m`). Refresh age for remote signing keys, including configured JWKS URLs.
+- `AUTH_HTTP_TIMEOUT` (duration, default `5s`). Total time for one remote signing key refresh, including discovery in OIDC mode.
 - `AUTH_PERMISSIONS_FILE` (YAML path, default `config/auth/permissions.yaml`)
 - `AUTH_ROLES_CLAIM` (JWT claim used for role extraction, default `groups`)
 - `AUTH_OWNED_RESOURCES_CLAIM` (JWT object claim for owned resource IDs; see `docs/auth.md` for format and usage)
