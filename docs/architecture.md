@@ -5,6 +5,13 @@ observations, motion estimates and rule transitions. PostgreSQL stores the Hub
 identity and configuration. Separate Hub processes consume committed records
 and checkpoint processing state in Kafka.
 
+Each processing stage can scale independently. Asset-keyed Kafka partitions
+carry motion and geofence decisions to downstream consumers. Consumers can
+project committed events directly into their own stores and publish their own
+streams. The Hub stays out of application database writes, history indexing
+and user WebSocket delivery. See the [spatial streaming design](../engineering/spatial-streaming-plan.md#end-to-end-scaling)
+for the scaling targets and design rules.
+
 ## Metadata and configuration
 
 The gateway loads the persisted Hub identity, zones, fences, trackables and

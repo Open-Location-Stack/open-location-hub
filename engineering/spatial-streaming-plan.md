@@ -5,6 +5,60 @@ Kafka pipeline. Use [GitHub issues](https://github.com/Open-Location-Stack/open-
 to track changes. The validation criteria below cover partition balance,
 recovery, event accuracy and delivery.
 
+## End-to-end scaling
+
+Design for hundreds of connected users and tens of thousands of continuously
+moving assets at one customer. The architecture must accommodate 100× growth
+in aggregate load by adding partitions, workers and storage capacity. Use a
+representative input rate per asset, fence density, and viewport fan-out to
+translate those targets into work per stage. The local factory demo verifies
+event flow and correctness. Customer capacity requires a separate measurement.
+
+On a memory-constrained server, start with one worker per required stage, a
+single Kafka broker, small bounded buffers and a retention window sized for
+available disk. Keep the same partition ownership and durable commit path.
+Add workers and brokers as capacity grows. A single broker deployment has no
+broker failover, so recovery after broker loss needs a defined replay or
+data-loss boundary.
+
+The tracking path is observation ingress → asset-keyed motion estimation →
+geofence decisions → Kafka consumers for current state and history →
+viewport-scoped live updates. Consumers of the committed motion and transition
+streams handle their own database and history writes. Routing routine events
+through an application REST endpoint would put request serving in the tracking
+path. Configuration and geometry verification can use asynchronous HTTP outside
+the routine per-event path.
+
+Use these rules when reviewing a design change.
+
+- **Partition by the state being updated.** Keep motion, membership and timers
+  together for each `(origin Hub, trackable)` and preserve causal IDs across
+  topics. Distribute independent trackables across workers. An ingress source
+  carrying many assets can still bottleneck on its raw input partition. Preserve
+  the required source order and move to asset keys at the first routing stage.
+  Estimate processing cost for dense or overlapping fences as well as assets.
+- **Keep I/O asynchronous and bounded.** Batch records by count, bytes and time.
+  Reuse clients while workers own their partitions. Suspend while waiting for
+  acknowledgements and bound work on blocking clients. A stalled dependency or a
+  full queue should delay the relevant work within a bounded scope. Service
+  startup and liveness stay available while dependency sessions retry.
+- **Commit outcomes with progress.** Commit Hub outputs, state checkpoints and
+  consumed offsets together. Reassign work only after fencing the old owner and
+  restoring its checkpoint. Downstream consumers preserve event IDs and scope
+  so replays can deduplicate transitions and keep asset and visit order.
+- **Give live delivery its own capacity.** Keep every committed geofence
+  transition available to history. Coalesce obsolete position samples for live
+  display and limit fan-out to authorized subscriptions. A slow socket should
+  only delay its own delivery. A client that misses updates needs a current
+  snapshot to resume live delivery. Keep WebSocket failure outside the scope of
+  durable progress.
+
+For each change, record the ordering key and owner, which acknowledgement
+advances progress, the queue and retry bounds, and the recovery path. Include
+the cost of adding a replica and the busiest expected key. Review per-partition
+lag and time to durable acceptance, history availability and UI delivery when
+running capacity tests. [Apache Kafka design](https://kafka.apache.org/design/)
+
 ## Partition ownership
 
 | Stage | Ownership | What to measure |
