@@ -30,6 +30,11 @@ Alternate built-in presets:
 
 Start the gateway and processors using the [local Kafka setup](../../local-hub/README.md).
 
+The connector publishes WGS84 observations. The Location Kalman Filter
+Processor derives trackable motion from those observations. With the Geofence
+Processor and gateway fence delivery enabled, the airport fence bootstrap
+lets you observe sector entries and exits.
+
 Fetch an admin token when auth is enabled:
 
 ```bash

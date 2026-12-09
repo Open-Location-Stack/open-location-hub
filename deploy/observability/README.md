@@ -29,6 +29,14 @@ configured separately. The local Alertmanager receives alerts for sustained
 drops and missing Hub telemetry. It uses a local receiver with no external
 delivery destinations.
 
+When adding replicas, compare worker service time across instances in Perses
+and check partition lag with Kafka's consumer group tools. A large backlog
+on one partition can persist while other workers have spare capacity.
+Check checkpoint restore time after reassignment and use the gateway's
+subscriber drop metrics to distinguish slow live clients from processor
+backlog. Consult the [partition ownership guide](../../engineering/spatial-streaming-plan.md#partition-ownership)
+before changing worker counts.
+
 Use the `hub_compose` function from the local setup guide to check the running
 monitoring configuration.
 

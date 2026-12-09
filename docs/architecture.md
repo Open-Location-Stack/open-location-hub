@@ -1,16 +1,69 @@
 # Architecture
 
-The Hub gateway serves OMLOX REST, MQTT and WebSocket. Kafka carries location
-observations, motion estimates and rule transitions. PostgreSQL stores the Hub
-identity and configuration. Separate Hub processes consume committed records
-and checkpoint processing state in Kafka.
+Open Location Hub connects tracking systems to the applications that use their
+data. The same gateway can accept indoor UWB coordinates from a site and GPS
+positions from a fleet. It validates each observation with its provider, source,
+and coordinate frame. Separate workers estimate motion, evaluate spatial rules,
+and checkpoint their progress. Horizontal scaling follows the ownership and
+ordering needs of each stage.
 
-Each processing stage can scale independently. Asset-keyed Kafka partitions
-carry motion and geofence decisions to downstream consumers. Consumers can
-project committed events directly into their own stores and publish their own
-streams. The Hub stays out of application database writes, history indexing
-and user WebSocket delivery. See the [spatial streaming design](../engineering/spatial-streaming-plan.md#end-to-end-scaling)
-for the scaling targets and design rules.
+## Integration boundaries
+
+```mermaid
+flowchart TD
+    Provider[Tracking providers and connectors] --> Gateway[OMLOX gateway]
+    Gateway --> Observations[Committed Kafka observations]
+    Observations --> Processor[Ingress and motion processors]
+    Processor --> Estimates[Motion estimates]
+    Estimates --> Rules[Geofence processor]
+    Estimates --> Collision[Optional collision processor]
+    Rules --> Events[Fence transitions]
+    Collision --> Contacts[Contact transitions]
+    Observations --> Live[Hub live MQTT and WebSocket delivery]
+    Estimates --> Live
+    Events --> Live
+    Contacts --> Live
+    Estimates --> App[Application projections and history]
+    Events --> App
+    Catalog[(PostgreSQL catalog)] --> Relay[Configuration relay]
+    Relay --> Revisions[Committed Kafka revisions]
+    Revisions -.-> Processor
+    Revisions -.-> Rules
+    Revisions -.-> Collision
+```
+
+- **Provider and connector.** Convert readings to location or proximity
+  observations. The producer names the provider and source and supplies a
+  coordinate reference system and available timestamps. See [Connectors](connectors.md).
+- **Hub.** The gateway serves OMLOX REST, MQTT and WebSocket. Kafka carries
+  committed observations, estimates, transitions, and compacted checkpoints.
+  PostgreSQL stores the Hub identity, catalog, and workspace ownership.
+- **Application.** Build current state, durable history, and business workflows
+  from committed events. A FORMATION projector reads motion estimates and fence
+  transitions from Kafka, correlates them by ID and revision, and handles object
+  placement, Insights, and UI delivery in FORMATION. The Hub also serves its own
+  live subscriptions for clients observing the current stream. See the
+  [Kafka event contract](../specifications/events/README.md).
+
+Indoor and outdoor sources can represent the same trackable when the catalog ties
+them to that trackable. The estimator then sees those inputs on the same
+partition. Location messages retain their source frame. When the applied zone
+revision supplies a transform, the estimate can also carry a WGS84 position for
+applications that need to plot indoor and outdoor observations together.
+
+## Deployment shapes
+
+| Shape | How to place work |
+| --- | --- |
+| Local development or pilot | Run a gateway and one worker per required stage. The [local Kafka stack](../local-hub/README.md) exercises the same ordering and commit boundaries without needing several servers. A single broker has no broker failover. |
+| One deployment serving multiple sites | Add estimator and geofence worker replicas to spread trackable partitions. Scope providers and geometry to their workspaces. Allocate separate collision deployments when tracking areas need independent capacity. |
+| Geographically distributed operations | Run Hub deployments near the feeds and operating teams they serve. Consumers that aggregate streams keep the originating Hub, trackable, event and configuration identities. Kafka ordering is partition-local. Shared catalog ownership and synchronization across Hubs are covered in the [federation design](../engineering/federation-plan.md). |
+
+Kafka topic layout, raw source concentration, fence density, checkpoint restore
+time, and live subscriber fan-out can each limit a deployment. Scale the stage
+that shows growing lag or saturation. See the
+[spatial streaming design](../engineering/spatial-streaming-plan.md#end-to-end-scaling)
+for partition ownership, operating limits, and validation workloads.
 
 ## Metadata and configuration
 

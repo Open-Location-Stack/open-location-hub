@@ -2,8 +2,10 @@
 
 This connector generates a repeatable WGS84 UWB demo stream for Open Location Hub.
 It simulates 10 objects moving through a 3-floor Pac-Man-style building,
-publishes raw `location_updates` at 25Hz, and works with a hub configured to
-emit Kalman-normalized derived output at 2Hz.
+and publishes batches to `location_updates` at 25 Hz by default. The
+Location Kalman Filter Processor derives `trackable_motions` from the
+committed observations. The gateway may coalesce pending positions for a
+slow subscriber, so delivered frame counts can differ from ingress counts.
 
 The connector also bootstraps building metadata into the hub:
 
@@ -18,8 +20,7 @@ The connector also bootstraps building metadata into the hub:
 - object count: `10`
 - floor count: `3`
 - floor elevations: `0m`, `5m`, `10m`
-- collisions: trackables are bootstrapped with `radius=0.5m`, so the hub emits
-  collisions when objects come within `1m`
+- contact tests use a configured trackable radius of 0.5 m per object
 
 Movement rules:
 
@@ -106,15 +107,18 @@ uv run --project connectors/uwb_sim python connectors/uwb_sim/connector.py \
   --env-file connectors/uwb_sim/.env.local
 ```
 
-## Useful Subscriptions
+## Useful subscriptions
 
-Raw and derived locations:
+Accepted location updates:
 
 ```bash
 uv run --project scripts python scripts/log_locations.py \
   --env-file connectors/uwb_sim/.env.local \
   --output connectors/uwb_sim/logs/location_updates.ndjson
 ```
+
+For derived positions, subscribe to
+[`trackable_motions`](../../specifications/omlox/websocket.md#trackable_motions).
 
 Collision events:
 

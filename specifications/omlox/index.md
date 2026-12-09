@@ -1,7 +1,11 @@
-# OMLOX Hub V2 API Specification Notes
+# OMLOX Hub v2 specification notes
 
-This folder summarizes the official OMLOX Hub API and behavior specification version **2.0.0 (August 2023)** from:
-- `omlox-hub-spec_20112_V200_Aug23.pdf`
+These notes summarize the OMLOX Hub API and behavior specification
+version **2.0.0 (August 2023)**, published as
+`omlox-hub-spec_20112_V200_Aug23.pdf`. The
+[OpenAPI document](../openapi/omlox-hub.v0.yaml) defines the Hub's REST
+contract. See the [Kafka event contract](../events/README.md) for committed
+motion and geofence streams.
 
 ## Scope
 
@@ -21,22 +25,19 @@ Base path examples in the specification use `/v2/...`.
 The PDF explicitly states that it is accompanied by an **OpenAPI specification file** and refers to that file for the full endpoint/schema list.
 This markdown captures the normative API behavior and endpoint shapes directly visible in the official PDF text and marks inferred CRUD patterns where the PDF references resource lifecycle but does not print every method/path variant inline.
 
-The newly available Git source and OpenAPI JSON have been compared with the
-published PDF. See [source comparison](source-comparison.md) for versions,
-draft regressions, and precedence decisions. The published API tables were also
-inspected visually because PDF text extraction omits their embedded contents.
+The [source comparison](source-comparison.md) records how the PDF compares
+with the upstream Git and OpenAPI versions, including precedence decisions.
 
 ## Files
 
-- `zones.md`
-- `trackables.md`
-- `location-providers.md`
-- `fences.md`
-- `locations.md`
-- `proximities.md`
-- `websocket.md`
-- `mqtt.md`
-- `mqtt-extension.md`
-- `rpc-extension.md`
-- `metadata-sync-extension.md`
-- `flowcate-reference-extensions.md`
+- [Zones](zones.md)
+- [Trackables](trackables.md)
+- [Location providers](location-providers.md)
+- [Fences](fences.md)
+- [Locations](locations.md)
+- [Proximities](proximities.md)
+- [WebSocket](websocket.md)
+- [MQTT](mqtt.md) and [MQTT extension](mqtt-extension.md)
+- [RPC extension](rpc-extension.md)
+- [Metadata sync extension](metadata-sync-extension.md)
+- [Flowcate reference extensions](flowcate-reference-extensions.md)

@@ -1,27 +1,45 @@
 # Open Location Hub
 
-The protocol baseline is the OMLOX Hub specification version 2.0.0 (August 2023).
+Open Location Hub is cloud-native tracking middleware for operations that span
+devices, sites and regions. The goal is cradle-to-grave tracking of absolutely
+everything, everywhere, at any time, with whatever tracking technology is at
+your disposal. Coverage and update frequency depend on the observations the
+connected providers can supply.
 
-Open Location Hub is an OpenAPI-first Go implementation of an OMLOX-ready location hub. It provides OMLOX `/v2` REST resources, OMLOX companion MQTT and WebSocket surfaces, and hub-mediated RPC control-plane support for location-driven integrations.
+Providers plug in through OMLOX or a connector. Applications consume the
+same event contract as tracking technologies and sites change.
 
-The hub is vendor-neutral and environment-driven. It runs with Kafka, PostgreSQL, MQTT and JWT-based access control, and it follows a contract-first workflow with the normative REST contract in [specifications/openapi/omlox-hub.v0.yaml](specifications/openapi/omlox-hub.v0.yaml).
+A warehouse can feed local UWB coordinates to the Hub while its fleet supplies
+GPS positions. The Hub produces live positions, motion estimates, and events
+such as entry into a warehouse zone. Applications can use the same event
+contract for both feeds and keep their own maps, history, and business rules.
 
-Key capabilities:
-- OMLOX `/v2` REST resources and ingestion endpoints
-- OMLOX WebSocket companion surface
-- OMLOX MQTT companion surface
-- OMLOX RPC control-plane support through the hub
-- companion `olh` CLI for REST, WebSocket, and RPC operations
-- JWT auth modes: `oidc`, `static`, and `hybrid`
-- RBAC and ownership-aware authorization
-- Local Kafka stack with PostgreSQL, Mosquitto and Dex
-- Local starter stack with Perses and Prometheus dashboards
-- Kubernetes deployment with existing or managed PostgreSQL and Kafka. [Deployment guide](deploy/kubernetes/README.md)
-- `just` workflows for bootstrap, code generation, validation, and compose operations
-- Unit tests and Testcontainers-based integration coverage
-- Connector demonstrators under [`connectors/`](connectors)
+The Hub is written in Go and implements the OMLOX Hub 2.0.0 protocol baseline
+(August 2023). The gateway validates and authorizes REST, MQTT, and WebSocket
+traffic. Kafka carries committed observations to workers that estimate
+motion and evaluate spatial rules. PostgreSQL holds the Hub catalog and
+workspace ownership. The companion `olh` CLI exercises REST and WebSocket
+operations and the Hub-mediated RPC control plane. The
+[OpenAPI contract](specifications/openapi/omlox-hub.v0.yaml) defines REST behavior.
 
-## Omlox
+Run the same processing stages on one server for a local integration or
+replicate gateway and worker workloads independently on Kubernetes. Motion
+and geofencing scale across trackable partitions. Optional collision
+processing assigns a tracking area to one owner so the same contact does not
+run on two workers. See the [runtime architecture](docs/architecture.md) and
+[scaling design](engineering/spatial-streaming-plan.md) for sizing and ordering.
+
+- [Integrate a provider](docs/connectors.md) with REST, MQTT, or WebSocket, or
+  try the examples under [`connectors/`](connectors).
+- [Consume events](specifications/events/README.md) from committed Kafka
+  topics for application projections or use the live MQTT and WebSocket APIs.
+- [Configure access](docs/auth.md) with OIDC, static JWT keys, or hybrid mode
+  and scope roles to workspace-owned resources.
+- [Deploy on Kubernetes](deploy/kubernetes/README.md) with managed or existing
+  PostgreSQL and Kafka. [Monitor the Hub](deploy/observability/README.md) with
+  OpenTelemetry, Prometheus, and Perses.
+
+## OMLOX
 
 This project is an independent implementation. It is not affiliated with or certified by PROFIBUS Nutzerorganisation e.V. or PROFIBUS & PROFINET International unless stated otherwise. `omlox` is a trademark of PROFIBUS Nutzerorganisation e.V. The official omlox specifications remain subject to PI/PNO license terms.
 
@@ -30,6 +48,10 @@ This project is an independent implementation. It is not affiliated with or cert
 Follow the [local Kafka setup](local-hub/README.md) to start the gateway,
 location processors and geofence processing. The
 [getting started guide](docs/getting-started.md) covers client access.
+
+The local stack supplies PostgreSQL, Kafka, Mosquitto, and Dex. Use the `just`
+workflows below for build, generation and validation. The repository includes
+unit tests and Docker-backed integration tests.
 
 ## Build Dependencies
 

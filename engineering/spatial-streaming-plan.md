@@ -7,19 +7,23 @@ recovery, event accuracy and delivery.
 
 ## End-to-end scaling
 
-Design for hundreds of connected users and tens of thousands of continuously
-moving assets at one customer. The architecture must accommodate 100× growth
-in aggregate load by adding partitions, workers and storage capacity. Use a
-representative input rate per asset, fence density, and viewport fan-out to
-translate those targets into work per stage. The local factory demo verifies
-event flow and correctness. Customer capacity requires a separate measurement.
+The design target is hundreds of connected users and tens of thousands of
+continuously moving assets at one customer, with 100× aggregate growth by adding
+partitions, workers, and storage capacity. An asset may appear periodically
+across different technologies over its lifetime. Size for observed input rates,
+fence density, and subscriber fan-out. The local factory demo verifies event
+flow and correctness. Measure customer capacity separately.
 
 On a memory-constrained server, start with one worker per required stage, a
 single Kafka broker, small bounded buffers and a retention window sized for
 available disk. Keep the same partition ownership and durable commit path.
 Add workers and brokers as capacity grows. A single broker deployment has no
 broker failover, so recovery after broker loss needs a defined replay or
-data-loss boundary.
+data-loss boundary. For operations spread across regions, size each deployed
+Kafka and database boundary against its local traffic and recovery needs.
+Downstream consumers can aggregate committed streams while keeping the origin
+Hub, partition order, and causal links between topics. Cross-Hub catalog
+ownership has a separate [federation design](federation-plan.md).
 
 The tracking path is observation ingress → asset-keyed motion estimation →
 geofence decisions → Kafka consumers for current state and history →
@@ -69,7 +73,7 @@ running capacity tests. [Apache Kafka design](https://kafka.apache.org/design/)
 | Motion estimation | Origin Hub and trackable | Candidate volume, estimator lag, selected-source changes and checkpoint restore time. Multiple providers can feed one trackable. |
 | Geofencing | Trackable, on its estimate partition | Candidate count, active memberships and overdue deadlines per partition. A large fence can span workers. Overlapping fences can raise the work per trackable. |
 | Collision detection | One processor for one configured tracking area | Active samples, candidate pairs, deadline delay and peak worker lag under site density. Separate tracking areas can run independently. |
-| Public gateway | One reader per gateway replica over its delivery topics | Projection lag, discrete-event parity and subscriber queues. Adding a gateway increases Kafka read load. |
+| Public gateway | One reader per gateway replica over its delivery topics | Projection lag, discrete-event parity, queue saturation and subscriber drops. Adding a gateway increases Kafka read load. |
 
 Kafka preserves order within a partition. Fixed topic partition counts are
 part of checkpoint compatibility. A change that remaps keys needs a versioned
@@ -77,6 +81,26 @@ topic generation or a stable shard mapping and an explicit offset barrier.
 Verify ownership handoff, checkpoint recovery and deadline continuity before
 using a new topology. Measure oldest pending input on the busiest partition
 before and after adding workers.
+
+## Scaling examples
+
+- **An indoor assembly site.** UWB receivers publish positions in surveyed
+  frames. Match floor geometry and fence revisions before comparing zone
+  results. If the oldest unprocessed estimates rise as fence density grows,
+  compare partitions and add geofence workers while spare partitions remain.
+  Adding workers gives one already saturated partition no extra owner.
+- **A fleet feed.** A connector delivering many GPS assets as one raw source
+  can load one ingress partition while estimator partitions stay balanced. Use
+  the hottest source’s lag and producer commit time to decide whether to
+  subdivide the source under its ordering contract.
+- **A busy tracking area.** Compare active samples, candidate pairs, and timer
+  lateness when contacts dominate load. Give independent sites separate
+  collision topic sets so each site keeps a single pair owner. Evaluate the
+  boundary behavior before splitting an area that needs continuous coverage.
+- **A multi-site operational map.** Count live subscribers, delivery queue drops,
+  and broker read traffic as gateway replicas grow. A subscriber can resume from
+  current state after gaps. Systems that need every transition consume committed
+  events, track their offsets, and plan replay around topic retention.
 
 ## Validation workloads
 

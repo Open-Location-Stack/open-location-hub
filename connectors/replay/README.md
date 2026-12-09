@@ -173,8 +173,11 @@ replay window is compressed to the target duration. For each run it records:
 
 Use the [airport functional profile](benchmarks/opensky-germany-2026-04-08/README.md#functional-profile)
 to require successful replay, location and motion delivery, airport fence
-entry and exit, and collision events. The reported replay rate is the publisher
-rate. For exact stream counts, read committed Kafka records. WebSocket delivery can coalesce location and motion updates.
+entry and exit, and collision events. The reported replay rate measures the
+publisher. To locate a bottleneck, compare the committed observation rate,
+the busiest Kafka partition's lag and the gateway's delivery metrics.
+For exact stream counts, read committed Kafka records. WebSocket delivery
+can coalesce location and motion updates.
 
 Run it against the shared local hub:
 

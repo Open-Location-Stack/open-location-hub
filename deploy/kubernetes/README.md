@@ -1,12 +1,29 @@
 # Deploy Open Location Hub on Kubernetes
 
 Use [deploy.sh](deploy.sh) with an explicit Kubernetes context, a prepared
-namespace and one Hub per namespace. The Hub chart installs the API, Ingress
-Location Processor, Location Kalman Filter Processor and configuration relay.
-It runs the embedded Goose migrations before rollout, then checks API health. PostgreSQL and Kafka have independent
-lifecycles and separate Helm releases. The API and configuration relay
-each use a single replica. Worker replicas can be configured independently
-and share fixed Kafka partition counts.
+namespace and one Hub per namespace. The Hub chart runs the gateway,
+configuration relay, Ingress Location Processor and Location Kalman Filter
+Processor as separate deployments. Enable geofence and collision processing
+for deployments that use them. The installer runs the embedded Goose
+migrations before rollout and checks gateway readiness. PostgreSQL and Kafka
+have independent lifecycles and separate Helm releases.
+
+## Plan worker capacity
+
+The chart uses one replica each for the gateway and configuration relay.
+Set `kafka.routerReplicas`, `kafka.estimatorReplicas` and
+`kafka.fenceReplicas` independently to distribute each stage's consumer
+group partitions. Keep the matching topic partition counts fixed within a
+deployment generation. After reassignment, a processor restores the state
+and offsets for its assigned partitions. Use one active Collision Processor
+per independent tracking area.
+
+Size for the busiest partition as well as total traffic. One provider and
+source carrying many trackables can concentrate load at ingress even as
+downstream processors spread work by trackable. Use the
+[monitoring guide](../observability/README.md) to check lag, recovery and
+subscriber queues. See the [spatial streaming design](../../engineering/spatial-streaming-plan.md#partition-ownership)
+for the ownership and scale limits of each stage.
 
 ## Prepare the stack
 
@@ -111,11 +128,10 @@ For a new cluster, the installer checks the image tag against PostgreSQL's
 current stable version feed. `POSTGRES_VERSIONS_FILE` can supply a copy of
 that feed from release CI. Use an approved image with the tag and digest in
 production. Reruns retain the existing PostgreSQL major. A change of major
-requires its own database maintenance operation. As of 26 November 2026,
-PostgreSQL **19.0** is current and PostgreSQL 19 support is available in the
-CloudNativePG **1.31** release candidate. The installer requires a compatible
-stable operator for production. [PostgreSQL version feed](https://www.postgresql.org/versions.json)
-[CloudNativePG release notes](https://cloudnative-pg.io/releases/cloudnative-pg-1-31.0-rc1-released/)
+requires its own database maintenance operation. Use a stable CloudNativePG
+operator that supports the chosen PostgreSQL major.
+[PostgreSQL version feed](https://www.postgresql.org/versions.json) ·
+[CloudNativePG releases](https://cloudnative-pg.io/releases/)
 
 The managed Kafka example uses Strimzi, a private TLS listener and
 SCRAM-SHA-512 with a distinct principal for each role. Kafka event topics

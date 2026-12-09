@@ -1,9 +1,14 @@
-# Kafka motion and geofence events
+# Consume Kafka motion and geofence events
 
 The [Protocol Buffers schema](observation.v1.proto) defines v1 messages for the
-Hub's Kafka pipeline. The default topics available to a FORMATION projector
-are listed below. A deployment can override these names. Use the same names
-in the projector configuration and Kafka topic permissions.
+Hub's Kafka pipeline. Consume committed motion and geofence events for durable
+application work such as current-state projection and visit history.
+Use live OMLOX subscriptions for display and monitoring. The gateway may
+coalesce pending position updates for a subscriber.
+
+The table gives the default topics for a FORMATION projector. If your deployment
+overrides the names, use the same names in the projector configuration and
+Kafka topic permissions.
 
 | Topic | Value | Key components in order |
 | --- | --- | --- |
@@ -41,7 +46,8 @@ timer can reference an earlier estimate.
 
 Event IDs are 32 bytes. Keep the upstream event and estimate IDs through
 retries and correlate fence transitions with their causal motion and applied
-configuration. Topic order is independent. When replacing an ephemeral
+configuration. Kafka orders records within each topic partition. The two
+topics can deliver their records in either order. When replacing an ephemeral
 broker or resetting estimator state, establish a new source epoch before
 using sequence numbers for ordering.
 
@@ -49,3 +55,8 @@ Bind Hub, provider, trackable and fence IDs to authorized FORMATION
 workspace resources before applying an event. Kafka credentials constrain
 which topics and consumer groups a worker can use. The FORMATION binding
 controls which workspace resources it may access.
+
+See the [Kubernetes deployment guide](../../deploy/kubernetes/README.md#formation-event-reader)
+for the projector's read permissions and the
+[Hub architecture](../../docs/architecture.md#kafka-processing-and-delivery)
+for partition ownership and checkpoint recovery.

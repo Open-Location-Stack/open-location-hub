@@ -1,8 +1,11 @@
 # Engineering Documentation
 
-Use the documents in this directory for project development workflow, governance, and validation expectations.
+Use the [runtime architecture](../docs/architecture.md) to understand the
+gateway, workers, data ownership, and interfaces. Engineering documents cover
+design decisions and how to verify changes to those boundaries.
 
-- `openapi-governance.md`: contract-first API rules and OMLOX alignment guidance
-- `testing.md`: repository validation workflow and test harness guidance
-- [Spatial streaming design and validation](spatial-streaming-plan.md)
+- [OpenAPI governance](openapi-governance.md) for contract-first API changes and OMLOX alignment.
+- [Spatial streaming design and validation](spatial-streaming-plan.md) for partition ownership, backpressure, recovery, and deployment sizing.
+- [Federation design](federation-plan.md) for cross-Hub integration and planned capabilities.
+- [Testing](testing.md) for repository checks, fixtures, and verification of protocol and worker behavior.
 - [Implementation and issue tracking](implementation-plan.md)

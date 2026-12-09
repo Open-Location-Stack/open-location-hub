@@ -22,11 +22,10 @@ The checked-in defaults target the live Grand Dole network:
   `/omlox/json/location_updates/pub/{provider_id}`
 - `station_polygons.py`: creates one station `Zone` and one station `Fence` per
   station in the hub
-- `scripts/log_locations.py`: subscribes to `location_updates` and writes NDJSON
-- `scripts/log_fence_events.py`: subscribes to `fence_events` and writes NDJSON
-- `scripts/log_collision_events.py`: subscribes to `collision_events` and writes NDJSON
-- `scripts/check_geofence_alignment.py`: compares logged locations against the
-  current station fences
+- [`scripts/log_locations.py`](../../scripts/log_locations.py) records live locations as NDJSON
+- [`scripts/log_fence_events.py`](../../scripts/log_fence_events.py) records fence entries and exits
+- [`scripts/log_collision_events.py`](../../scripts/log_collision_events.py) records collision transitions
+- [`scripts/check_fence_alignment.py`](../../scripts/check_fence_alignment.py) compares logged locations with station fences
 - `hub_client.py`: shared REST, WebSocket, and MQTT helper code
 - `gtfs_support.py`: GTFS parsing, GTFS-RT decoding, and station polygon
   generation helpers
@@ -160,9 +159,10 @@ JSON message bodies on:
 /omlox/json/location_updates/pub/{provider_id}
 ```
 
-That lets the hub process the same GTFS-derived locations through the MQTT
-ingest surface and then republish normalized output to the normal downstream
-MQTT and WebSocket topics.
+The WebSocket and MQTT connectors feed the same Kafka observation log.
+MQTT QoS 1 acknowledges broker receipt. To verify that the Hub accepted
+observations and processed them, check the ingestion metrics and subscribe
+to the Hub's output topics. See the [MQTT guide](../../docs/connectors-mqtt.md).
 
 ### Station zones and fences
 
@@ -195,10 +195,10 @@ Generation behavior:
 
 ## Tracking Arrivals And Departures
 
-After the bootstrap script creates station fences, normal hub fence processing
-can emit `fence_events` when vehicle trackables enter or leave those station
-polygons. Subscribe to `fence_events` or `fence_events:geojson` to observe
-arrival and departure behavior.
+After the bootstrap script creates station fences, the Geofence Processor
+evaluates vehicle motion and emits transitions when trackables enter or leave
+the station polygons. With gateway fence delivery enabled, subscribe to
+`fence_events` or `fence_events:geojson` to observe arrivals and departures.
 
 The shared root `scripts/` directory also includes a simple alignment checker:
 

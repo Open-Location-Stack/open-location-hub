@@ -1,9 +1,14 @@
-# Local Kafka stack
+# Run Open Location Hub locally
 
 Run these commands from the repository root with Docker Compose, `just` and
 the `goose` CLI installed. `just bootstrap` installs the repository's pinned
-Goose version. The stack starts the Hub gateway, PostgreSQL, Kafka,
-Mosquitto and Dex.
+Goose version. Start the gateway and its dependencies first, then start the
+processors.
+
+The gateway serves REST, WebSocket and MQTT. It commits observations to
+Kafka and reads committed results for live delivery. PostgreSQL holds the
+Hub's identity and configuration. Mosquitto provides local MQTT access
+and Dex issues development tokens.
 
 ## Start the gateway
 
@@ -30,6 +35,14 @@ and use the [monitoring guide](../deploy/observability/README.md).
 Run these commands in the same shell after the gateway is healthy. The
 gateway creates its persisted Hub identity on first startup. The processors
 use that identity and the Compose-network address of PostgreSQL.
+
+| Process | Role |
+| --- | --- |
+| Configuration relay | Publishes committed PostgreSQL configuration revisions to Kafka |
+| Ingress Location Processor | Routes observations to the partition for each associated trackable |
+| Location Kalman Filter Processor | Selects inputs and produces motion estimates |
+| Geofence Processor | Uses motion and fence geometry to produce entries and exits |
+| Collision Processor, optional | Evaluates contacts for one tracking area |
 
 ```bash
 curl -fsS --retry 20 --retry-connrefused http://localhost:8080/readyz
@@ -67,6 +80,12 @@ containers and volumes for reuse.
 - Fetch an administrator token with
   `local-hub/fetch_demo_token.sh .env.example`. The script returns JSON
   containing `access_token`.
+- Use the [connector examples](../connectors/README.md) to feed the Hub,
+  or use the [Kafka event contract](../specifications/events/README.md)
+  to consume committed motion and transitions.
+- Check `/healthz` for liveness and `/readyz` for dependency readiness.
+  Use the [monitoring guide](../deploy/observability/README.md) for lag,
+  checkpoint recovery and delivery drops.
 - For load and recovery checks, use the
   [airport functional profile](../connectors/replay/benchmarks/opensky-germany-2026-04-08/README.md#functional-profile).
 
@@ -89,7 +108,11 @@ subscriptions at `ws://127.0.0.1:18081/v2/ws/socket`. The k3d profile adds
 `http://spatial-hub.formationmap.svc.cluster.local:8080` and Kafka bootstrap
 `spatial-kafka.formationmap.svc.cluster.local:9094` for cluster workloads.
 The k3d command updates both service endpoints when Compose recreates the
-containers. Use these endpoints with local development credentials.
+containers. When the FormationMap local gateway includes the Hub route,
+use `https://hub.localhost.formationmap.com` on the workstation and
+`wss://hub.localhost.formationmap.com/v2/ws/socket` for
+subscriptions. Trust the local Caddy CA for those endpoints. Use local
+development credentials.
 
 This profile runs one private Kafka broker with a 512 MiB temporary filesystem
 and six-hour retention on event topics. Compose restarts the Hub gateway and
@@ -121,6 +144,6 @@ The fixture upserts two factories, three Hub floor frames, four UWB movers
 and two GPS trucks. It requests a Kafka commit acknowledgement on every
 location batch, observes WGS84 motion, checks exact fence entries and exits
 through a lift floor change, and moves a fence before replaying the tugs.
-The test edits Hub fixtures through its REST API. The in-app Simulator,
-floor-plan editing, Agent sync, FORMATION projection and Insights are the
-remaining [Alder Pump Works acceptance checks](https://github.com/formation-res/tasks-and-issues/blob/main/tasks/open-location-hub-formation-integration/build-two-factory-tracking-demo.md).
+The test edits Hub fixtures through its REST API. For the in-app Simulator,
+floor-plan editing, Agent sync, FORMATION projection and Insights, use the
+[Alder Pump Works acceptance checks](https://github.com/formation-res/tasks-and-issues/blob/main/tasks/open-location-hub-formation-integration/build-two-factory-tracking-demo.md).
