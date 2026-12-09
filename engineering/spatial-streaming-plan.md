@@ -36,7 +36,9 @@ Use these rules when reviewing a design change.
   topics. Distribute independent trackables across workers. An ingress source
   carrying many assets can still bottleneck on its raw input partition. Preserve
   the required source order and move to asset keys at the first routing stage.
-  Estimate processing cost for dense or overlapping fences as well as assets.
+  For a multiplexed feed, evaluate stable source subdivision at ingress if the
+  source contract permits it. Estimate processing cost for dense or overlapping
+  fences as well as assets.
 - **Keep I/O asynchronous and bounded.** Batch records by count, bytes and time.
   Reuse clients while workers own their partitions. Suspend while waiting for
   acknowledgements and bound work on blocking clients. A stalled dependency or a
