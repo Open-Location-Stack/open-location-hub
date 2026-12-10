@@ -6,7 +6,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/formation-res/open-location-hub/internal/ingest"
 	"github.com/google/uuid"
 )
 
@@ -23,7 +26,13 @@ type Config struct {
 	HubLabel                              string
 	ResetHubID                            bool
 	PostgresURL                           string
+	KafkaShadow                           KafkaShadowConfig
+	ExplicitTrackableProviders            ingest.ExplicitTrackableProviders
 	MQTTBrokerURL                         string
+	MQTTHandlerWorkers                    int
+	MQTTHandlerBuffer                     int
+	MQTTPublishWorkers                    int
+	MQTTTrustedLocationProviders          []string
 	WebSocketWriteTimeout                 time.Duration
 	WebSocketReadTimeout                  time.Duration
 	WebSocketPingInterval                 time.Duration
@@ -43,8 +52,6 @@ type Config struct {
 	RPCHandlerID                          string
 	CollisionsEnabled                     bool
 	CollisionStateTTL                     time.Duration
-	CollisionCollidingDebounce            time.Duration
-	CollisionDefaultRadiusMeters          float64
 	KalmanFilterEnabled                   bool
 	KalmanLocationMaxPoints               int
 	KalmanLocationMaxAge                  time.Duration
@@ -70,6 +77,7 @@ type AuthConfig struct {
 	OIDCJWKSRefreshTTL  time.Duration
 	HTTPTimeout         time.Duration
 	PermissionsFile     string
+	ScopeBindingsFile   string
 	RolesClaim          string
 	OwnedResourcesClaim string
 	Enabled             bool
@@ -131,6 +139,10 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 		HubLabel:                              strings.TrimSpace(envWithLookup(lookup, "HUB_LABEL", "")),
 		ResetHubID:                            boolEnvWithLookup(lookup, "RESET_HUB_ID", false),
 		PostgresURL:                           envWithLookup(lookup, "POSTGRES_URL", "postgres://postgres:postgres@localhost:5432/openrtls?sslmode=disable"),
+		MQTTHandlerWorkers:                    intEnvWithLookup(lookup, "MQTT_HANDLER_WORKERS", 4),
+		MQTTHandlerBuffer:                     intEnvWithLookup(lookup, "MQTT_HANDLER_BUFFER", 1024),
+		MQTTPublishWorkers:                    intEnvWithLookup(lookup, "MQTT_PUBLISH_WORKERS", 16),
+		MQTTTrustedLocationProviders:          csvEnvWithLookup(lookup, "MQTT_TRUSTED_LOCATION_PROVIDERS", ""),
 		MQTTBrokerURL:                         envWithLookup(lookup, "MQTT_BROKER_URL", "tcp://localhost:1883"),
 		WebSocketWriteTimeout:                 durationEnvWithLookup(lookup, "WEBSOCKET_WRITE_TIMEOUT", 5*time.Second),
 		WebSocketReadTimeout:                  durationEnvWithLookup(lookup, "WEBSOCKET_READ_TIMEOUT", time.Minute),
@@ -151,16 +163,14 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 		RPCHandlerID:                          envWithLookup(lookup, "RPC_HANDLER_ID", "open-location-hub"),
 		CollisionsEnabled:                     boolEnvWithLookup(lookup, "COLLISIONS_ENABLED", false),
 		CollisionStateTTL:                     durationEnvWithLookup(lookup, "COLLISION_STATE_TTL", 2*time.Minute),
-		CollisionCollidingDebounce:            durationEnvWithLookup(lookup, "COLLISION_COLLIDING_DEBOUNCE", 5*time.Second),
-		CollisionDefaultRadiusMeters:          floatEnvWithLookup(lookup, "COLLISION_DEFAULT_RADIUS_METERS", 0.5),
 		KalmanFilterEnabled:                   boolEnvWithLookup(lookup, "KALMAN_FILTER_ENABLED", false),
 		KalmanLocationMaxPoints:               intEnvWithLookup(lookup, "KALMAN_LOCATION_MAX_POINTS", 8),
 		KalmanLocationMaxAge:                  durationEnvWithLookup(lookup, "KALMAN_LOCATION_MAX_AGE", 10*time.Second),
 		KalmanEmitMaxFrequencyHz:              floatEnvWithLookup(lookup, "KALMAN_EMIT_MAX_FREQUENCY_HZ", 0),
 		ProximityResolutionEntryConfidenceMin: floatEnvWithLookup(lookup, "PROXIMITY_RESOLUTION_ENTRY_CONFIDENCE_MIN", 0),
-		ProximityResolutionExitGraceDuration:  durationEnvWithLookup(lookup, "PROXIMITY_RESOLUTION_EXIT_GRACE_DURATION", 15*time.Second),
-		ProximityResolutionBoundaryGrace:      floatEnvWithLookup(lookup, "PROXIMITY_RESOLUTION_BOUNDARY_GRACE_DISTANCE", 2),
-		ProximityResolutionMinDwellDuration:   durationEnvWithLookup(lookup, "PROXIMITY_RESOLUTION_MIN_DWELL_DURATION", 5*time.Second),
+		ProximityResolutionExitGraceDuration:  durationEnvWithLookup(lookup, "PROXIMITY_RESOLUTION_EXIT_GRACE_DURATION", 0),
+		ProximityResolutionBoundaryGrace:      floatEnvWithLookup(lookup, "PROXIMITY_RESOLUTION_BOUNDARY_GRACE_DISTANCE", 0),
+		ProximityResolutionMinDwellDuration:   durationEnvWithLookup(lookup, "PROXIMITY_RESOLUTION_MIN_DWELL_DURATION", 0),
 		ProximityResolutionPositionMode:       envWithLookup(lookup, "PROXIMITY_RESOLUTION_POSITION_MODE", "zone_position"),
 		ProximityResolutionFallbackRadius:     floatEnvWithLookup(lookup, "PROXIMITY_RESOLUTION_FALLBACK_RADIUS", 0),
 		ProximityResolutionStaleStateTTL:      durationEnvWithLookup(lookup, "PROXIMITY_RESOLUTION_STALE_STATE_TTL", 10*time.Minute),
@@ -174,6 +184,7 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 			OIDCJWKSRefreshTTL:  durationEnvWithLookup(lookup, "AUTH_OIDC_REFRESH_TTL", 10*time.Minute),
 			HTTPTimeout:         durationEnvWithLookup(lookup, "AUTH_HTTP_TIMEOUT", 5*time.Second),
 			PermissionsFile:     envWithLookup(lookup, "AUTH_PERMISSIONS_FILE", "config/auth/permissions.yaml"),
+			ScopeBindingsFile:   envWithLookup(lookup, "AUTH_SCOPE_BINDINGS_FILE", ""),
 			RolesClaim:          envWithLookup(lookup, "AUTH_ROLES_CLAIM", "groups"),
 			OwnedResourcesClaim: envWithLookup(lookup, "AUTH_OWNED_RESOURCES_CLAIM", "owned_resources"),
 			Enabled:             boolEnvWithLookup(lookup, "AUTH_ENABLED", true),
@@ -182,6 +193,21 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 
 	if err := cfg.Auth.Validate(); err != nil {
 		return Config{}, err
+	}
+	if ids := cfg.MQTTTrustedLocationProviders; len(ids) != 0 {
+		if cfg.Auth.ScopeBindingsFile == "" {
+			return Config{}, fmt.Errorf("MQTT_TRUSTED_LOCATION_PROVIDERS requires AUTH_SCOPE_BINDINGS_FILE")
+		}
+		seen := make(map[string]struct{}, len(ids))
+		for i, id := range ids {
+			if id == "" || !utf8.ValidString(id) || strings.ContainsAny(id, "/+#") || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+				return Config{}, fmt.Errorf("MQTT_TRUSTED_LOCATION_PROVIDERS entry %d must be one nonempty literal MQTT topic level", i+1)
+			}
+			if _, ok := seen[id]; ok {
+				return Config{}, fmt.Errorf("MQTT_TRUSTED_LOCATION_PROVIDERS entry %d repeats a provider", i+1)
+			}
+			seen[id] = struct{}{}
+		}
 	}
 	if cfg.StateLocationTTL <= 0 {
 		return Config{}, fmt.Errorf("STATE_LOCATION_TTL must be > 0")
@@ -205,6 +231,15 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 		if _, err := uuid.Parse(cfg.HubID); err != nil {
 			return Config{}, fmt.Errorf("HUB_ID must be a valid UUID: %w", err)
 		}
+	}
+	if cfg.MQTTHandlerWorkers <= 0 {
+		return Config{}, fmt.Errorf("MQTT_HANDLER_WORKERS must be > 0")
+	}
+	if cfg.MQTTHandlerBuffer <= 0 {
+		return Config{}, fmt.Errorf("MQTT_HANDLER_BUFFER must be > 0")
+	}
+	if cfg.MQTTPublishWorkers <= 0 {
+		return Config{}, fmt.Errorf("MQTT_PUBLISH_WORKERS must be > 0")
 	}
 	if cfg.WebSocketOutboundBuffer <= 0 {
 		return Config{}, fmt.Errorf("WEBSOCKET_OUTBOUND_BUFFER must be > 0")
@@ -245,12 +280,7 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 	if cfg.CollisionStateTTL <= 0 {
 		return Config{}, fmt.Errorf("COLLISION_STATE_TTL must be > 0")
 	}
-	if cfg.CollisionCollidingDebounce < 0 {
-		return Config{}, fmt.Errorf("COLLISION_COLLIDING_DEBOUNCE must be >= 0")
-	}
-	if cfg.CollisionDefaultRadiusMeters <= 0 {
-		return Config{}, fmt.Errorf("COLLISION_DEFAULT_RADIUS_METERS must be > 0")
-	}
+
 	if cfg.KalmanLocationMaxPoints <= 1 {
 		return Config{}, fmt.Errorf("KALMAN_LOCATION_MAX_POINTS must be > 1")
 	}
@@ -263,8 +293,8 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 	if cfg.ProximityResolutionEntryConfidenceMin < 0 {
 		return Config{}, fmt.Errorf("PROXIMITY_RESOLUTION_ENTRY_CONFIDENCE_MIN must be >= 0")
 	}
-	if cfg.ProximityResolutionExitGraceDuration <= 0 {
-		return Config{}, fmt.Errorf("PROXIMITY_RESOLUTION_EXIT_GRACE_DURATION must be > 0")
+	if cfg.ProximityResolutionExitGraceDuration < 0 {
+		return Config{}, fmt.Errorf("PROXIMITY_RESOLUTION_EXIT_GRACE_DURATION must be >= 0")
 	}
 	if cfg.ProximityResolutionBoundaryGrace < 0 {
 		return Config{}, fmt.Errorf("PROXIMITY_RESOLUTION_BOUNDARY_GRACE_DISTANCE must be >= 0")
@@ -284,11 +314,36 @@ func fromLookupEnv(lookup lookupEnvFunc) (Config, error) {
 	if err := cfg.Telemetry.Validate(); err != nil {
 		return Config{}, err
 	}
+	kafkaShadow, err := loadKafkaShadow(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.KafkaShadow = kafkaShadow
+	if ids := csvEnvWithLookup(lookup, "HUB_EXPLICIT_TRACKABLE_PROVIDERS", ""); len(ids) != 0 {
+		cfg.ExplicitTrackableProviders = make(ingest.ExplicitTrackableProviders, len(ids))
+		for _, id := range ids {
+			if id == "" {
+				return Config{}, fmt.Errorf("HUB_EXPLICIT_TRACKABLE_PROVIDERS cannot contain an empty provider ID")
+			}
+			cfg.ExplicitTrackableProviders[id] = struct{}{}
+		}
+	}
 	return cfg, nil
 }
 
 // Validate checks that the authentication settings are internally consistent.
 func (a AuthConfig) Validate() error {
+	if a.ScopeBindingsFile != "" {
+		if !a.Enabled || a.Mode == "none" {
+			return fmt.Errorf("AUTH_SCOPE_BINDINGS_FILE requires enabled JWT authentication")
+		}
+		if strings.TrimSpace(a.Issuer) == "" {
+			return fmt.Errorf("AUTH_SCOPE_BINDINGS_FILE requires AUTH_ISSUER")
+		}
+		if len(clean(a.Audience)) == 0 {
+			return fmt.Errorf("AUTH_SCOPE_BINDINGS_FILE requires AUTH_AUDIENCE")
+		}
+	}
 	if !a.Enabled {
 		return nil
 	}

@@ -10,12 +10,17 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"net/http"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/ids"
+	"github.com/formation-res/open-location-hub/internal/ingest"
+	"github.com/formation-res/open-location-hub/internal/locating"
 	"github.com/formation-res/open-location-hub/internal/observability"
 	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
 	"github.com/formation-res/open-location-hub/internal/transform"
@@ -33,6 +38,8 @@ import (
 // behavior.
 type Config struct {
 	HubID                                 string
+	ExplicitTrackableProviders            ingest.ExplicitTrackableProviders
+	AppendObservations                    func(context.Context, []ingest.Observation) error
 	LocationTTL                           time.Duration
 	ProximityTTL                          time.Duration
 	DedupTTL                              time.Duration
@@ -48,8 +55,6 @@ type Config struct {
 	MetadataReconcileInterval             time.Duration
 	CollisionsEnabled                     bool
 	CollisionStateTTL                     time.Duration
-	CollisionCollidingDebounce            time.Duration
-	CollisionDefaultRadiusMeters          float64
 	KalmanFilterEnabled                   bool
 	KalmanLocationMaxPoints               int
 	KalmanLocationMaxAge                  time.Duration
@@ -59,21 +64,28 @@ type Config struct {
 // Service implements the hub's CRUD and ingest behavior over storage, cache,
 // and publish dependencies.
 type Service struct {
-	logger           *zap.Logger
-	queries          sqlcgen.Querier
-	bus              *EventBus
-	cfg              Config
-	now              func() time.Time
-	crsTransformer   *transform.CRSTransformer
-	transformCache   *transform.Cache
-	metadata         *MetadataCache
-	state            *ProcessingState
-	stats            *RuntimeStats
-	telemetryRuntime *observability.Runtime
-	nativeQueue      derivedLocationSubmitter
-	derivedQueue     derivedLocationSubmitter
-	collisionQueue   collisionWorkSubmitter
-	decisionStage    decisionLocationStage
+	eventTimerInit sync.Once
+	eventTimers    *deadlineScheduler
+	fenceLocks     [64]sync.Mutex
+	collisionMu    sync.Mutex
+
+	logger            *zap.Logger
+	queries           sqlcgen.Querier
+	bus               *EventBus
+	cfg               Config
+	now               func() time.Time
+	crsTransformer    *transform.CRSTransformer
+	transformCache    *transform.Cache
+	metadata          *MetadataCache
+	state             *ProcessingState
+	stats             *RuntimeStats
+	telemetryRuntime  *observability.Runtime
+	nativeQueue       derivedLocationSubmitter
+	derivedQueue      derivedLocationSubmitter
+	collisionQueue    collisionWorkSubmitter
+	decisionStage     decisionLocationStage
+	locatingRuleCache sync.Map
+	selectionLocks    [64]sync.Mutex
 }
 
 // HTTPError represents an API error that should be rendered with a specific
@@ -97,14 +109,17 @@ func (s *Service) Start(ctx context.Context) {
 	}
 	_ = s.telemetry().RegisterRuntimeMetricsSource(s.stats)
 	s.processingState().StartSweeper(ctx, time.Second)
-	if s.nativeQueue == nil {
-		s.nativeQueue = startDerivedLocationProcessor(ctx, s, s.cfg.NativeLocationBuffer, "native location queue", s.stats.IncNativeQueueDrops, s.processNativeLocation)
-	}
-	if s.derivedQueue == nil {
-		s.derivedQueue = startShardedDerivedLocationProcessor(ctx, s, s.cfg.DerivedLocationBuffer, decisionWorkerCount(), "decision location queue", s.stats.IncDecisionQueueDrops, s.processDecisionLocation)
-	}
-	if s.cfg.CollisionsEnabled && s.collisionQueue == nil {
-		s.collisionQueue = startCollisionMotionProcessor(ctx, s, s.cfg.DerivedLocationBuffer)
+	if s.cfg.AppendObservations == nil {
+		go s.eventScheduler().run(ctx)
+		if s.nativeQueue == nil {
+			s.nativeQueue = startDerivedLocationProcessor(ctx, s, s.cfg.NativeLocationBuffer, "native location queue", s.stats.IncNativeQueueDrops, s.processNativeLocation)
+		}
+		if s.derivedQueue == nil {
+			s.derivedQueue = startShardedDerivedLocationProcessor(ctx, s, s.cfg.DerivedLocationBuffer, decisionWorkerCount(), "decision location queue", s.stats.IncDecisionQueueDrops, s.processDecisionLocation)
+		}
+		if s.cfg.CollisionsEnabled && s.collisionQueue == nil {
+			s.collisionQueue = startCollisionMotionProcessor(ctx, s, s.cfg.DerivedLocationBuffer)
+		}
 	}
 	if s.metadata == nil || s.queries == nil {
 		return
@@ -139,6 +154,12 @@ func (s *Service) Start(ctx context.Context) {
 // New constructs a Service with the configured dependencies and eagerly loads
 // the in-memory metadata snapshot required by the hot path.
 func New(logger *zap.Logger, queries sqlcgen.Querier, bus *EventBus, cfg Config) (*Service, error) {
+	return NewWithContext(context.Background(), logger, queries, bus, cfg)
+}
+
+// NewWithContext constructs a Service with a cancellable metadata load. The
+// context for ongoing service work is supplied separately to Start.
+func NewWithContext(ctx context.Context, logger *zap.Logger, queries sqlcgen.Querier, bus *EventBus, cfg Config) (*Service, error) {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
@@ -151,7 +172,7 @@ func New(logger *zap.Logger, queries sqlcgen.Querier, bus *EventBus, cfg Config)
 	if cfg.DerivedLocationBuffer <= 0 {
 		cfg.DerivedLocationBuffer = 1024
 	}
-	metadata, err := NewMetadataCache(context.Background(), queries)
+	metadata, err := NewMetadataCache(ctx, queries)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +242,7 @@ type resolvedProximity struct {
 }
 
 type fenceExitPolicy struct {
+	FenceTimeout           time.Duration
 	ExitTolerance          float64
 	ToleranceTimeout       time.Duration
 	ToleranceTimeoutActive bool
@@ -270,6 +292,19 @@ func (s *Service) reconcileMetadata(ctx context.Context) error {
 		if change.Type == metadataTypeZone {
 			s.invalidateZoneTransform(change.ID)
 		}
+		if change.Operation == metadataOperationDelete {
+			switch change.Type {
+			case metadataTypeFence:
+				s.clearFenceRuntime(change.ID)
+			case metadataTypeTrackable:
+				lock := s.trackableSelectionLock(change.ID)
+				lock.Lock()
+				s.clearTrackableRuntime(change.ID)
+				lock.Unlock()
+			case metadataTypeLocationProvider:
+				s.deleteProviderState(ctx, change.ID)
+			}
+		}
 		s.emitMetadataChange(change)
 	}
 	return nil
@@ -289,12 +324,25 @@ func (s *Service) emitMetadataChange(change MetadataChange) {
 	s.bus.Emit(event)
 }
 
-// ListZones returns all zones known to the hub.
-func (s *Service) ListZones(ctx context.Context) ([]gen.Zone, error) {
-	if cache := s.metadataCache(); cache != nil {
-		return cache.ListZones(), nil
+func (s *Service) emitMetadataDelete(kind, id string, owner pgtype.Text) {
+	change := MetadataChange{ID: id, Type: kind, Operation: metadataOperationDelete, Timestamp: s.now().UTC()}
+	if owner.Valid {
+		change.deletedWorkspace = owner.String
 	}
-	items, err := s.queries.ListZones(ctx)
+	s.emitMetadataChange(change)
+}
+
+// ListZones returns zones visible to the caller's workspace, if bound.
+func (s *Service) ListZones(ctx context.Context) ([]gen.Zone, error) {
+	var items []sqlcgen.Zone
+	var err error
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		items, err = s.queries.ListWorkspaceZones(ctx, workspace)
+	} else if cache := s.metadataCache(); cache != nil {
+		return cache.ListZones(), nil
+	} else {
+		items, err = s.queries.ListZones(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -309,25 +357,32 @@ func (s *Service) ListZones(ctx context.Context) ([]gen.Zone, error) {
 	return out, nil
 }
 
-// CreateZone validates and stores a new zone document.
+// CreateZone validates and stores a new zone for the caller's workspace, if bound.
 func (s *Service) CreateZone(ctx context.Context, body json.RawMessage) (gen.Zone, error) {
 	zone, payload, err := normalizeZone(body, uuid.Nil)
 	if err != nil {
 		return gen.Zone{}, err
 	}
-	row, err := s.queries.CreateZone(ctx, sqlcgen.CreateZoneParams{
-		ID:        uuidParam(zone.Id),
-		Type:      zone.Type,
-		ForeignID: textParam(zone.ForeignId),
-		Payload:   payload,
+	workspace := geometryWorkspaceID(ctx)
+	var row sqlcgen.Zone
+	err = s.writeGeometryWithReceipt(ctx, metadataTypeZone, zone.Id, false, func(queries sqlcgen.Querier) ([]byte, error) {
+		var writeErr error
+		row, writeErr = queries.CreateZone(ctx, sqlcgen.CreateZoneParams{
+			ID:          uuidParam(zone.Id),
+			Type:        zone.Type,
+			ForeignID:   textParam(zone.ForeignId),
+			Payload:     payload,
+			WorkspaceID: workspace,
+		})
+		return row.Payload, writeErr
 	})
 	if err != nil {
-		return gen.Zone{}, translateDBError(err)
+		return gen.Zone{}, geometryWriteError(workspace, err)
 	}
 	zone, err = decodePayload[gen.Zone](row.Payload)
 	if err == nil {
 		if cache := s.metadataCache(); cache != nil {
-			cache.UpsertZone(zone, payloadSignature(row.Payload))
+			cache.UpsertZone(zone, payloadSignature(row.Payload), row.WorkspaceID.Valid)
 		}
 		s.invalidateZoneTransform(zone.Id.String())
 		s.emitMetadataChange(MetadataChange{
@@ -340,40 +395,59 @@ func (s *Service) CreateZone(ctx context.Context, body json.RawMessage) (gen.Zon
 	return zone, err
 }
 
-// GetZone returns a single zone by identifier.
+// GetZone returns a single zone visible to the caller's workspace, if bound.
 func (s *Service) GetZone(ctx context.Context, id openapi_types.UUID) (gen.Zone, error) {
-	if cache := s.metadataCache(); cache != nil {
+	var row sqlcgen.Zone
+	var err error
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		row, err = s.queries.GetWorkspaceZone(ctx, sqlcgen.GetWorkspaceZoneParams{WorkspaceID: workspace, ID: uuidParam(id)})
+	} else if cache := s.metadataCache(); cache != nil {
 		if zone, ok := cache.ZoneByID(id.String()); ok {
 			return zone, nil
 		}
 		return gen.Zone{}, notFound("zone not found")
+	} else {
+		row, err = s.queries.GetZone(ctx, uuidParam(id))
 	}
-	row, err := s.queries.GetZone(ctx, uuidParam(id))
 	if err != nil {
 		return gen.Zone{}, translateDBError(err)
 	}
 	return decodePayload[gen.Zone](row.Payload)
 }
 
-// UpdateZone validates and replaces an existing zone document.
+// UpdateZone replaces a zone document visible to the caller's workspace, if bound.
 func (s *Service) UpdateZone(ctx context.Context, id openapi_types.UUID, body json.RawMessage) (gen.Zone, error) {
 	zone, payload, err := normalizeZone(body, uuid.UUID(id))
 	if err != nil {
 		return gen.Zone{}, err
 	}
-	row, err := s.queries.UpdateZone(ctx, sqlcgen.UpdateZoneParams{
-		ID:        uuidParam(id),
-		Type:      zone.Type,
-		ForeignID: textParam(zone.ForeignId),
-		Payload:   payload,
+	var row sqlcgen.Zone
+	workspace := geometryWorkspaceID(ctx)
+	expected := expectedGeometryForeignID(ctx)
+	if expected.Valid && (zone.ForeignId == nil || *zone.ForeignId != expected.String) {
+		return gen.Zone{}, badRequest("body foreign_id must match the expected foreign ID")
+	}
+	err = s.writeGeometryWithReceipt(ctx, metadataTypeZone, id, false, func(queries sqlcgen.Querier) ([]byte, error) {
+		var writeErr error
+		if workspace.Valid {
+			row, writeErr = queries.UpdateWorkspaceZone(ctx, sqlcgen.UpdateWorkspaceZoneParams{
+				WorkspaceID: workspace, ID: uuidParam(id), Type: zone.Type, ForeignID: textParam(zone.ForeignId), Payload: payload,
+				ExpectedForeignID: expected,
+			})
+		} else {
+			row, writeErr = queries.UpdateZone(ctx, sqlcgen.UpdateZoneParams{
+				ID: uuidParam(id), Type: zone.Type, ForeignID: textParam(zone.ForeignId), Payload: payload,
+			})
+		}
+		return row.Payload, writeErr
 	})
 	if err != nil {
-		return gen.Zone{}, translateDBError(err)
+		return gen.Zone{}, geometryWriteError(workspace, err)
 	}
 	zone, err = decodePayload[gen.Zone](row.Payload)
 	if err == nil {
 		if cache := s.metadataCache(); cache != nil {
-			cache.UpsertZone(zone, payloadSignature(row.Payload))
+			cache.UpsertZone(zone, payloadSignature(row.Payload), row.WorkspaceID.Valid)
 		}
 		s.invalidateZoneTransform(zone.Id.String())
 		s.emitMetadataChange(MetadataChange{
@@ -386,25 +460,32 @@ func (s *Service) UpdateZone(ctx context.Context, id openapi_types.UUID, body js
 	return zone, err
 }
 
-// DeleteZone removes a zone by identifier.
+// DeleteZone removes a zone visible to the caller's workspace, if bound.
 func (s *Service) DeleteZone(ctx context.Context, id openapi_types.UUID) error {
-	rows, err := s.queries.DeleteZone(ctx, uuidParam(id))
-	if err != nil {
-		return translateDBError(err)
-	}
-	if rows == 0 {
+	var owner pgtype.Text
+	workspace := geometryWorkspaceID(ctx)
+	err := s.writeGeometryWithReceipt(ctx, metadataTypeZone, id, true, func(queries sqlcgen.Querier) ([]byte, error) {
+		var writeErr error
+		if workspace.Valid {
+			owner, writeErr = queries.DeleteWorkspaceZone(ctx, sqlcgen.DeleteWorkspaceZoneParams{
+				WorkspaceID: workspace, ID: uuidParam(id), ExpectedForeignID: expectedGeometryForeignID(ctx),
+			})
+		} else {
+			owner, writeErr = queries.DeleteZone(ctx, uuidParam(id))
+		}
+		return nil, writeErr
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return notFound("zone not found")
+	}
+	if err != nil {
+		return geometryWriteError(workspace, err)
 	}
 	if cache := s.metadataCache(); cache != nil {
 		cache.DeleteZone(id)
 	}
 	s.invalidateZoneTransform(id.String())
-	s.emitMetadataChange(MetadataChange{
-		ID:        id.String(),
-		Type:      metadataTypeZone,
-		Operation: metadataOperationDelete,
-		Timestamp: s.now().UTC(),
-	})
+	s.emitMetadataDelete(metadataTypeZone, id.String(), owner)
 	return nil
 }
 
@@ -433,15 +514,15 @@ func (s *Service) GetZoneCreateFence(ctx context.Context, id openapi_types.UUID)
 		}
 		return fence, nil
 	}
-	if zone.GroundControlPoints != nil && len(*zone.GroundControlPoints) >= 3 {
+	if zone.GroundControlPoints != nil && len(*zone.GroundControlPoints) >= 8 {
 		ring := make([]gen.GeoJsonPosition, 0, len(*zone.GroundControlPoints)+1)
-		for _, gcp := range *zone.GroundControlPoints {
-			local, err := gcp.Local.Coordinates.AsGeoJsonPosition2D()
-			if err != nil {
+		for i := 1; i < len(*zone.GroundControlPoints); i += 2 {
+			local := (*zone.GroundControlPoints)[i]
+			if len(local) != 2 {
 				return gen.Fence{}, badRequest("zone ground_control_points contained invalid local coordinates")
 			}
 			var position gen.GeoJsonPosition
-			if err := position.FromGeoJsonPosition2D(gen.GeoJsonPosition2D{local[0], local[1]}); err != nil {
+			if err := position.FromGeoJsonPosition2D(gen.GeoJsonPosition2D{float64(local[0]), float64(local[1])}); err != nil {
 				return gen.Fence{}, err
 			}
 			ring = append(ring, position)
@@ -471,7 +552,7 @@ func (s *Service) GetZoneCreateFence(ctx context.Context, id openapi_types.UUID)
 	return gen.Fence{}, badRequest("zone could not be approximated as a fence")
 }
 
-// PutZoneTransform transforms a point between local and WGS84 for a zone.
+// PutZoneTransform transforms a point using a zone visible to the caller's workspace, if bound.
 func (s *Service) PutZoneTransform(ctx context.Context, id openapi_types.UUID, body json.RawMessage) (map[string]any, error) {
 	var request struct {
 		Position gen.Point `json:"position"`
@@ -483,40 +564,67 @@ func (s *Service) PutZoneTransform(ctx context.Context, id openapi_types.UUID, b
 	if request.Position.Type != "Point" {
 		return nil, badRequest("transform payload requires a GeoJSON Point")
 	}
-	source := id.String()
-	location := gen.Location{
-		ProviderId:   "zone-transform",
-		ProviderType: "zone-transform",
-		Source:       source,
-		Position:     request.Position,
-	}
 	inputCRS := strings.TrimSpace(request.Crs)
 	if inputCRS == "" {
 		inputCRS = "local"
 	}
-	location.Crs = &inputCRS
-	var transformed gen.Location
-	var err error
-	switch inputCRS {
-	case "local":
-		transformed, err = s.locationToWGS84(ctx, location)
-	case "EPSG:4326":
-		transformed, err = s.locationToLocal(ctx, location)
-	default:
+	if inputCRS != "local" && inputCRS != "EPSG:4326" {
 		return nil, badRequest("transform crs must be local or EPSG:4326")
+	}
+	var zone gen.Zone
+	var err error
+	if geometryWorkspaceID(ctx).Valid {
+		zone, err = s.GetZone(ctx, id)
+	} else {
+		zone, err = s.zoneForLocationSource(ctx, gen.Location{Source: id.String()})
+	}
+	if err != nil {
+		return nil, err
+	}
+	cache := s.transformCache
+	if cache == nil {
+		cache = transform.NewCache()
+	}
+	transformer, err := cache.Get(zone)
+	if err != nil {
+		return nil, err
+	}
+	var position gen.Point
+	var outputCRS string
+	if inputCRS == "local" {
+		position, err = transformer.LocalToWGS84(request.Position)
+		outputCRS = "EPSG:4326"
+	} else {
+		position, err = transformer.WGS84ToLocal(request.Position)
+		outputCRS = "local"
 	}
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
-		"position": transformed.Position,
-		"crs":      strings.TrimSpace(locationCRS(transformed)),
-		"zone_id":  source,
+		"position": position,
+		"crs":      outputCRS,
+		"source":   id.String(),
 	}, nil
 }
 
-// ListProviders returns all location providers known to the hub.
+// ListProviders returns the location providers visible to the caller.
 func (s *Service) ListProviders(ctx context.Context) ([]gen.LocationProvider, error) {
+	if id, scoped := workspaceProviderID(ctx); scoped {
+		row, err := s.queries.GetWorkspaceProvider(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return []gen.LocationProvider{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		provider, err := decodePayload[gen.LocationProvider](row.Payload)
+		if err != nil {
+			return nil, err
+		}
+		provider.Id = row.ID
+		return []gen.LocationProvider{provider}, nil
+	}
 	if cache := s.metadataCache(); cache != nil {
 		return cache.ListProviders(), nil
 	}
@@ -537,15 +645,23 @@ func (s *Service) ListProviders(ctx context.Context) ([]gen.LocationProvider, er
 
 // CreateProvider validates and stores a new location provider.
 func (s *Service) CreateProvider(ctx context.Context, body gen.LocationProviderWrite) (gen.LocationProvider, error) {
+	var workspaceID pgtype.Text
+	if id, scoped := workspaceProviderID(ctx); scoped {
+		if body.Id != id {
+			return gen.LocationProvider{}, &HTTPError{Status: 403, Type: "forbidden", Message: "provider is outside the caller's workspace"}
+		}
+		workspaceID = pgtype.Text{String: id, Valid: true}
+	}
 	provider, payload, err := normalizeProvider(body, "")
 	if err != nil {
 		return gen.LocationProvider{}, err
 	}
 	row, err := s.queries.CreateProvider(ctx, sqlcgen.CreateProviderParams{
-		ID:      provider.Id,
-		Type:    provider.Type,
-		Name:    textParam(provider.Name),
-		Payload: payload,
+		ID:          provider.Id,
+		Type:        provider.Type,
+		Name:        textParam(provider.Name),
+		Payload:     payload,
+		WorkspaceID: workspaceID,
 	})
 	if err != nil {
 		return gen.LocationProvider{}, translateDBError(err)
@@ -567,6 +683,18 @@ func (s *Service) CreateProvider(ctx context.Context, body gen.LocationProviderW
 
 // GetProvider returns a location provider by identifier.
 func (s *Service) GetProvider(ctx context.Context, id string) (gen.LocationProvider, error) {
+	if workspace, scoped := workspaceProviderID(ctx); scoped {
+		if id != workspace {
+			return gen.LocationProvider{}, notFound("provider not found")
+		}
+		row, err := s.queries.GetWorkspaceProvider(ctx, workspace)
+		if err != nil {
+			return gen.LocationProvider{}, translateDBError(err)
+		}
+		item, err := decodePayload[gen.LocationProvider](row.Payload)
+		item.Id = row.ID
+		return item, err
+	}
 	if cache := s.metadataCache(); cache != nil {
 		if item, ok := cache.ProviderByID(id); ok {
 			return item, nil
@@ -582,16 +710,26 @@ func (s *Service) GetProvider(ctx context.Context, id string) (gen.LocationProvi
 
 // UpdateProvider validates and replaces an existing location provider.
 func (s *Service) UpdateProvider(ctx context.Context, id string, body gen.LocationProviderWrite) (gen.LocationProvider, error) {
+	workspace, scoped := workspaceProviderID(ctx)
+	if scoped && id != workspace {
+		return gen.LocationProvider{}, notFound("provider not found")
+	}
 	provider, payload, err := normalizeProvider(body, id)
 	if err != nil {
 		return gen.LocationProvider{}, err
 	}
-	row, err := s.queries.UpdateProvider(ctx, sqlcgen.UpdateProviderParams{
+	params := sqlcgen.UpdateProviderParams{
 		ID:      id,
 		Type:    provider.Type,
 		Name:    textParam(provider.Name),
 		Payload: payload,
-	})
+	}
+	var row sqlcgen.Provider
+	if scoped {
+		row, err = s.queries.UpdateWorkspaceProvider(ctx, sqlcgen.UpdateWorkspaceProviderParams(params))
+	} else {
+		row, err = s.queries.UpdateProvider(ctx, params)
+	}
 	if err != nil {
 		return gen.LocationProvider{}, translateDBError(err)
 	}
@@ -612,28 +750,45 @@ func (s *Service) UpdateProvider(ctx context.Context, id string, body gen.Locati
 
 // DeleteProvider removes a location provider by identifier.
 func (s *Service) DeleteProvider(ctx context.Context, id string) error {
-	rows, err := s.queries.DeleteProvider(ctx, id)
+	var owner pgtype.Text
+	var err error
+	if workspace, scoped := workspaceProviderID(ctx); scoped {
+		if id != workspace {
+			return notFound("provider not found")
+		}
+		owner, err = s.queries.DeleteWorkspaceProvider(ctx, workspace)
+	} else {
+		owner, err = s.queries.DeleteProvider(ctx, id)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound("provider not found")
+	}
 	if err != nil {
 		return translateDBError(err)
-	}
-	if rows == 0 {
-		return notFound("provider not found")
 	}
 	if cache := s.metadataCache(); cache != nil {
 		cache.DeleteProvider(id)
 	}
-	s.emitMetadataChange(MetadataChange{
-		ID:        id,
-		Type:      metadataTypeLocationProvider,
-		Operation: metadataOperationDelete,
-		Timestamp: s.now().UTC(),
-	})
+	s.deleteProviderState(ctx, id)
+	s.emitMetadataDelete(metadataTypeLocationProvider, id, owner)
 	return nil
 }
 
-// ListProviderLocations returns the active latest locations held in memory.
-func (s *Service) ListProviderLocations(_ context.Context) ([]gen.Location, error) {
-	locations := s.processingState().ListLatestLocations()
+// ListProviderLocations returns the active latest locations visible to the caller.
+func (s *Service) ListProviderLocations(ctx context.Context) ([]gen.Location, error) {
+	var locations []gen.Location
+	if id, scoped := workspaceProviderID(ctx); scoped {
+		exists, err := s.queries.WorkspaceProviderExists(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return []gen.Location{}, nil
+		}
+		locations = s.processingState().listLatestProviderLocations(id)
+	} else {
+		locations = s.processingState().ListLatestLocations()
+	}
 	sort.Slice(locations, func(i, j int) bool {
 		return locationTime(locations[i]).After(locationTime(locations[j]))
 	})
@@ -642,10 +797,10 @@ func (s *Service) ListProviderLocations(_ context.Context) ([]gen.Location, erro
 
 // GetProviderLocation returns the latest location known for a provider.
 func (s *Service) GetProviderLocation(ctx context.Context, id string) (gen.Location, error) {
-	if _, ok := s.providerByID(ctx, id); !ok {
-		return gen.Location{}, notFound("provider not found")
+	if err := s.checkProviderLocationAccess(ctx, id); err != nil {
+		return gen.Location{}, err
 	}
-	location, ok := latestLocationForProvider(s.processingState().ListLatestLocations(), id)
+	location, ok := s.processingState().GetLatestProviderLocation(id)
 	if !ok {
 		return gen.Location{}, notFound("provider location not found")
 	}
@@ -660,8 +815,8 @@ func (s *Service) PutProviderLocation(ctx context.Context, id string, location g
 
 // DeleteProviderLocation clears the active latest location state for a provider.
 func (s *Service) DeleteProviderLocation(ctx context.Context, id string) error {
-	if _, ok := s.providerByID(ctx, id); !ok {
-		return notFound("provider not found")
+	if err := s.checkProviderLocationAccess(ctx, id); err != nil {
+		return err
 	}
 	removed := s.deleteProviderState(ctx, id)
 	if !removed {
@@ -670,8 +825,15 @@ func (s *Service) DeleteProviderLocation(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeleteProviderLocations clears all active latest provider location state.
-func (s *Service) DeleteProviderLocations(_ context.Context) error {
+// DeleteProviderLocations clears the latest location state of visible providers.
+func (s *Service) DeleteProviderLocations(ctx context.Context) error {
+	if id, scoped := workspaceProviderID(ctx); scoped {
+		exists, err := s.queries.WorkspaceProviderExists(ctx, id)
+		if exists {
+			s.deleteProviderState(ctx, id)
+		}
+		return err
+	}
 	for _, location := range s.processingState().ListLatestLocations() {
 		_ = s.deleteProviderState(context.Background(), location.ProviderId)
 	}
@@ -696,19 +858,22 @@ func (s *Service) PutProviderProximities(ctx context.Context, proximities []gen.
 
 // ListProviderFences returns the fences currently containing the provider's latest location.
 func (s *Service) ListProviderFences(ctx context.Context, id string) ([]gen.Fence, error) {
-	location, err := s.GetProviderLocation(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return s.fencesForLocation(ctx, location)
+	return s.ListProviderFencesQuery(ctx, id, false)
 }
 
-// ListTrackables returns all trackables known to the hub.
+// ListTrackables returns the trackables the caller can access.
 func (s *Service) ListTrackables(ctx context.Context) ([]gen.Trackable, error) {
-	if cache := s.metadataCache(); cache != nil {
+	workspace := trackableWorkspace(ctx)
+	if cache := s.metadataCache(); cache != nil && !workspace.Valid {
 		return cache.ListTrackables(), nil
 	}
-	items, err := s.queries.ListTrackables(ctx)
+	var items []sqlcgen.Trackable
+	var err error
+	if workspace.Valid {
+		items, err = s.queries.ListWorkspaceTrackables(ctx, workspace)
+	} else {
+		items, err = s.queries.ListTrackables(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -725,15 +890,20 @@ func (s *Service) ListTrackables(ctx context.Context) ([]gen.Trackable, error) {
 
 // CreateTrackable validates and stores a new trackable.
 func (s *Service) CreateTrackable(ctx context.Context, body gen.TrackableWrite) (gen.Trackable, error) {
+	workspace := trackableWorkspace(ctx)
+	if err := validateWorkspaceTrackableProviders(workspace, body.LocationProviders); err != nil {
+		return gen.Trackable{}, err
+	}
 	trackable, payload, err := normalizeTrackable(body, uuid.Nil)
 	if err != nil {
 		return gen.Trackable{}, err
 	}
 	row, err := s.queries.CreateTrackable(ctx, sqlcgen.CreateTrackableParams{
-		ID:      uuidParam(trackable.Id),
-		Type:    string(trackable.Type),
-		Name:    textParam(trackable.Name),
-		Payload: payload,
+		ID:          uuidParam(trackable.Id),
+		Type:        string(trackable.Type),
+		Name:        textParam(trackable.Name),
+		Payload:     payload,
+		WorkspaceID: workspace,
 	})
 	if err != nil {
 		return gen.Trackable{}, translateDBError(err)
@@ -755,6 +925,13 @@ func (s *Service) CreateTrackable(ctx context.Context, body gen.TrackableWrite) 
 
 // GetTrackable returns a trackable by identifier.
 func (s *Service) GetTrackable(ctx context.Context, id openapi_types.UUID) (gen.Trackable, error) {
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		row, err := s.queries.GetWorkspaceTrackable(ctx, sqlcgen.GetWorkspaceTrackableParams{ID: uuidParam(id), WorkspaceID: workspace})
+		if err != nil {
+			return gen.Trackable{}, translateDBError(err)
+		}
+		return decodePayload[gen.Trackable](row.Payload)
+	}
 	if cache := s.metadataCache(); cache != nil {
 		if item, ok := cache.TrackableByID(id.String()); ok {
 			return item, nil
@@ -770,16 +947,24 @@ func (s *Service) GetTrackable(ctx context.Context, id openapi_types.UUID) (gen.
 
 // UpdateTrackable validates and replaces an existing trackable.
 func (s *Service) UpdateTrackable(ctx context.Context, id openapi_types.UUID, body gen.TrackableWrite) (gen.Trackable, error) {
+	workspace := trackableWorkspace(ctx)
+	if err := validateWorkspaceTrackableProviders(workspace, body.LocationProviders); err != nil {
+		return gen.Trackable{}, err
+	}
 	trackable, payload, err := normalizeTrackable(body, uuid.UUID(id))
 	if err != nil {
 		return gen.Trackable{}, err
 	}
-	row, err := s.queries.UpdateTrackable(ctx, sqlcgen.UpdateTrackableParams{
-		ID:      uuidParam(id),
-		Type:    string(trackable.Type),
-		Name:    textParam(trackable.Name),
-		Payload: payload,
-	})
+	var row sqlcgen.Trackable
+	if workspace.Valid {
+		row, err = s.queries.UpdateWorkspaceTrackable(ctx, sqlcgen.UpdateWorkspaceTrackableParams{
+			ID: uuidParam(id), Type: string(trackable.Type), Name: textParam(trackable.Name), Payload: payload, WorkspaceID: workspace,
+		})
+	} else {
+		row, err = s.queries.UpdateTrackable(ctx, sqlcgen.UpdateTrackableParams{
+			ID: uuidParam(id), Type: string(trackable.Type), Name: textParam(trackable.Name), Payload: payload,
+		})
+	}
 	if err != nil {
 		return gen.Trackable{}, translateDBError(err)
 	}
@@ -800,22 +985,27 @@ func (s *Service) UpdateTrackable(ctx context.Context, id openapi_types.UUID, bo
 
 // DeleteTrackable removes a trackable by identifier.
 func (s *Service) DeleteTrackable(ctx context.Context, id openapi_types.UUID) error {
-	rows, err := s.queries.DeleteTrackable(ctx, uuidParam(id))
+	var owner pgtype.Text
+	var err error
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		owner, err = s.queries.DeleteWorkspaceTrackable(ctx, sqlcgen.DeleteWorkspaceTrackableParams{ID: uuidParam(id), WorkspaceID: workspace})
+	} else {
+		owner, err = s.queries.DeleteTrackable(ctx, uuidParam(id))
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound("trackable not found")
+	}
 	if err != nil {
 		return translateDBError(err)
-	}
-	if rows == 0 {
-		return notFound("trackable not found")
 	}
 	if cache := s.metadataCache(); cache != nil {
 		cache.DeleteTrackable(id)
 	}
-	s.emitMetadataChange(MetadataChange{
-		ID:        id.String(),
-		Type:      metadataTypeTrackable,
-		Operation: metadataOperationDelete,
-		Timestamp: s.now().UTC(),
-	})
+	lock := s.trackableSelectionLock(id.String())
+	lock.Lock()
+	s.clearTrackableRuntime(id.String())
+	lock.Unlock()
+	s.emitMetadataDelete(metadataTypeTrackable, id.String(), owner)
 	return nil
 }
 
@@ -825,7 +1015,7 @@ func (s *Service) GetTrackableLocation(ctx context.Context, id openapi_types.UUI
 		return gen.Location{}, err
 	}
 	location, ok := s.processingState().GetTrackableLocation(latestTrackableLocationKey(id.String()))
-	if !ok {
+	if workspace := trackableWorkspace(ctx); !ok || (workspace.Valid && location.ProviderId != workspace.String) {
 		return gen.Location{}, notFound("trackable location not found")
 	}
 	return location, nil
@@ -837,16 +1027,9 @@ func (s *Service) ListTrackableLocations(ctx context.Context, id openapi_types.U
 	if err != nil {
 		return nil, err
 	}
-	providerSet := make(map[string]struct{}, len(stringSliceValue(trackable.LocationProviders)))
-	for _, providerID := range stringSliceValue(trackable.LocationProviders) {
-		providerSet[providerID] = struct{}{}
-	}
-	locations := s.processingState().ListLatestLocations()
-	filtered := make([]gen.Location, 0, len(locations))
-	for _, location := range locations {
-		if _, ok := providerSet[location.ProviderId]; ok || locationAssociatedWithTrackable(location, id.String()) {
-			filtered = append(filtered, location)
-		}
+	filtered := s.processingState().listTrackableLocationCandidates(trackable, s.cfg.ExplicitTrackableProviders)
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		filtered = slices.DeleteFunc(filtered, func(location gen.Location) bool { return location.ProviderId != workspace.String })
 	}
 	sort.Slice(filtered, func(i, j int) bool {
 		return locationTime(filtered[i]).After(locationTime(filtered[j]))
@@ -860,15 +1043,30 @@ func (s *Service) GetTrackableMotion(ctx context.Context, id openapi_types.UUID)
 		return gen.TrackableMotion{}, err
 	}
 	motion, ok := s.processingState().GetMotion(id.String())
-	if !ok {
+	if workspace := trackableWorkspace(ctx); !ok || (workspace.Valid && motion.Location.ProviderId != workspace.String) {
 		return gen.TrackableMotion{}, notFound("trackable motion not found")
 	}
 	return motion, nil
 }
 
-// ListTrackableMotions returns all active trackable motions held in memory.
-func (s *Service) ListTrackableMotions(_ context.Context) ([]gen.TrackableMotion, error) {
-	motions := s.processingState().ListActiveMotions()
+// ListTrackableMotions returns the active trackable motions the caller can access.
+func (s *Service) ListTrackableMotions(ctx context.Context) ([]gen.TrackableMotion, error) {
+	var motions []gen.TrackableMotion
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		rows, err := s.queries.ListWorkspaceTrackables(ctx, workspace)
+		if err != nil {
+			return nil, err
+		}
+		motions = make([]gen.TrackableMotion, 0, len(rows))
+		state := s.processingState()
+		for _, row := range rows {
+			if motion, ok := state.GetMotion(row.ID.String()); ok && motion.Location.ProviderId == workspace.String {
+				motions = append(motions, motion)
+			}
+		}
+	} else {
+		motions = s.processingState().ListActiveMotions()
+	}
 	sort.Slice(motions, func(i, j int) bool {
 		return locationTime(motions[i].Location).After(locationTime(motions[j].Location))
 	})
@@ -881,6 +1079,9 @@ func (s *Service) ListTrackableFences(ctx context.Context, id openapi_types.UUID
 		return nil, err
 	}
 	activeFenceIDs := s.processingState().ListInsideFences(id.String())
+	if workspace := trackableWorkspace(ctx); workspace.Valid {
+		return s.workspaceMembershipFences(ctx, workspace, activeFenceIDs)
+	}
 	fences := make([]gen.Fence, 0, len(activeFenceIDs))
 	for _, fenceID := range activeFenceIDs {
 		fence, ok := s.fenceByID(ctx, fenceID)
@@ -898,7 +1099,11 @@ func (s *Service) ListTrackableProviders(ctx context.Context, id openapi_types.U
 		return nil, err
 	}
 	providers := make([]gen.LocationProvider, 0, len(stringSliceValue(trackable.LocationProviders)))
+	workspace := trackableWorkspace(ctx)
 	for _, providerID := range stringSliceValue(trackable.LocationProviders) {
+		if workspace.Valid && providerID != workspace.String {
+			continue
+		}
 		provider, ok := s.providerByID(ctx, providerID)
 		if ok {
 			providers = append(providers, provider)
@@ -907,12 +1112,17 @@ func (s *Service) ListTrackableProviders(ctx context.Context, id openapi_types.U
 	return providers, nil
 }
 
-// ListFences returns all fences known to the hub.
+// ListFences returns fences visible to the caller's workspace, if bound.
 func (s *Service) ListFences(ctx context.Context) ([]gen.Fence, error) {
-	if cache := s.metadataCache(); cache != nil {
+	var items []sqlcgen.Fence
+	var err error
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		items, err = s.queries.ListWorkspaceFences(ctx, workspace)
+	} else if cache := s.metadataCache(); cache != nil {
 		return cache.ListFences(), nil
+	} else {
+		items, err = s.queries.ListFences(ctx)
 	}
-	items, err := s.queries.ListFences(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -927,20 +1137,31 @@ func (s *Service) ListFences(ctx context.Context) ([]gen.Fence, error) {
 	return out, nil
 }
 
-// CreateFence validates and stores a new fence document.
+// CreateFence validates and stores a new fence for the caller's workspace, if bound.
 func (s *Service) CreateFence(ctx context.Context, body json.RawMessage) (gen.Fence, error) {
 	fence, payload, err := normalizeFence(body, uuid.Nil)
 	if err != nil {
 		return gen.Fence{}, err
 	}
-	row, err := s.queries.CreateFence(ctx, sqlcgen.CreateFenceParams{
-		ID:        uuidParam(fence.Id),
-		Name:      textParam(fence.Name),
-		ForeignID: textParam(fence.ForeignId),
-		Payload:   payload,
+	workspace := geometryWorkspaceID(ctx)
+	payload, err = s.canonicalWorkspaceFenceZone(ctx, workspace, fence, payload)
+	if err != nil {
+		return gen.Fence{}, err
+	}
+	var row sqlcgen.Fence
+	err = s.writeGeometryWithReceipt(ctx, metadataTypeFence, fence.Id, false, func(queries sqlcgen.Querier) ([]byte, error) {
+		var writeErr error
+		row, writeErr = queries.CreateFence(ctx, sqlcgen.CreateFenceParams{
+			ID:          uuidParam(fence.Id),
+			Name:        textParam(fence.Name),
+			ForeignID:   textParam(fence.ForeignId),
+			Payload:     payload,
+			WorkspaceID: workspace,
+		})
+		return row.Payload, writeErr
 	})
 	if err != nil {
-		return gen.Fence{}, translateDBError(err)
+		return gen.Fence{}, geometryWriteError(workspace, err)
 	}
 	item, err := decodePayload[gen.Fence](row.Payload)
 	if err == nil {
@@ -957,35 +1178,67 @@ func (s *Service) CreateFence(ctx context.Context, body json.RawMessage) (gen.Fe
 	return item, err
 }
 
-// GetFence returns a fence by identifier.
+// GetFence returns a fence visible to the caller's workspace, if bound.
 func (s *Service) GetFence(ctx context.Context, id openapi_types.UUID) (gen.Fence, error) {
-	if cache := s.metadataCache(); cache != nil {
+	var row sqlcgen.Fence
+	var err error
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		row, err = s.queries.GetWorkspaceFence(ctx, sqlcgen.GetWorkspaceFenceParams{WorkspaceID: workspace, ID: uuidParam(id)})
+	} else if cache := s.metadataCache(); cache != nil {
 		if item, ok := cache.FenceByID(id.String()); ok {
 			return item, nil
 		}
 		return gen.Fence{}, notFound("fence not found")
+	} else {
+		row, err = s.queries.GetFence(ctx, uuidParam(id))
 	}
-	row, err := s.queries.GetFence(ctx, uuidParam(id))
 	if err != nil {
 		return gen.Fence{}, translateDBError(err)
 	}
 	return decodePayload[gen.Fence](row.Payload)
 }
 
-// UpdateFence validates and replaces an existing fence document.
+// UpdateFence replaces a fence document visible to the caller's workspace, if bound.
 func (s *Service) UpdateFence(ctx context.Context, id openapi_types.UUID, body json.RawMessage) (gen.Fence, error) {
 	fence, payload, err := normalizeFence(body, uuid.UUID(id))
 	if err != nil {
 		return gen.Fence{}, err
 	}
-	row, err := s.queries.UpdateFence(ctx, sqlcgen.UpdateFenceParams{
-		ID:        uuidParam(id),
-		Name:      textParam(fence.Name),
-		ForeignID: textParam(fence.ForeignId),
-		Payload:   payload,
+	var row sqlcgen.Fence
+	workspace := geometryWorkspaceID(ctx)
+	expected := expectedGeometryForeignID(ctx)
+	if expected.Valid && (fence.ForeignId == nil || *fence.ForeignId != expected.String) {
+		return gen.Fence{}, badRequest("body foreign_id must match the expected foreign ID")
+	}
+	operator := geometryScope(ctx).IsOperator()
+	if operator {
+		workspace, err = s.queries.GetFenceWorkspace(ctx, uuidParam(id))
+		if err != nil {
+			return gen.Fence{}, translateDBError(err)
+		}
+	}
+	if workspace.Valid || operator {
+		payload, err = s.canonicalWorkspaceFenceZone(ctx, workspace, fence, payload)
+		if err != nil {
+			return gen.Fence{}, err
+		}
+	}
+	err = s.writeGeometryWithReceipt(ctx, metadataTypeFence, id, false, func(queries sqlcgen.Querier) ([]byte, error) {
+		var writeErr error
+		if workspace.Valid || operator {
+			row, writeErr = queries.UpdateFenceWithOwner(ctx, sqlcgen.UpdateFenceWithOwnerParams{
+				WorkspaceID: workspace, ID: uuidParam(id), Name: textParam(fence.Name), ForeignID: textParam(fence.ForeignId), Payload: payload,
+				ExpectedForeignID: expected,
+			})
+		} else {
+			row, writeErr = queries.UpdateFence(ctx, sqlcgen.UpdateFenceParams{
+				ID: uuidParam(id), Name: textParam(fence.Name), ForeignID: textParam(fence.ForeignId), Payload: payload,
+			})
+		}
+		return row.Payload, writeErr
 	})
 	if err != nil {
-		return gen.Fence{}, translateDBError(err)
+		return gen.Fence{}, geometryWriteError(workspace, err)
 	}
 	item, err := decodePayload[gen.Fence](row.Payload)
 	if err == nil {
@@ -1002,72 +1255,74 @@ func (s *Service) UpdateFence(ctx context.Context, id openapi_types.UUID, body j
 	return item, err
 }
 
-// DeleteFence removes a fence by identifier.
+// DeleteFence removes a fence visible to the caller's workspace, if bound.
 func (s *Service) DeleteFence(ctx context.Context, id openapi_types.UUID) error {
-	rows, err := s.queries.DeleteFence(ctx, uuidParam(id))
+	var owner pgtype.Text
+	workspace := geometryWorkspaceID(ctx)
+	err := s.writeGeometryWithReceipt(ctx, metadataTypeFence, id, true, func(queries sqlcgen.Querier) ([]byte, error) {
+		var writeErr error
+		if workspace.Valid {
+			owner, writeErr = queries.DeleteWorkspaceFence(ctx, sqlcgen.DeleteWorkspaceFenceParams{
+				WorkspaceID: workspace, ID: uuidParam(id), ExpectedForeignID: expectedGeometryForeignID(ctx),
+			})
+		} else {
+			owner, writeErr = queries.DeleteFence(ctx, uuidParam(id))
+		}
+		return nil, writeErr
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound("fence not found")
+	}
 	if err != nil {
 		return translateDBError(err)
-	}
-	if rows == 0 {
-		return notFound("fence not found")
 	}
 	if cache := s.metadataCache(); cache != nil {
 		cache.DeleteFence(id)
 	}
-	s.emitMetadataChange(MetadataChange{
-		ID:        id.String(),
-		Type:      metadataTypeFence,
-		Operation: metadataOperationDelete,
-		Timestamp: s.now().UTC(),
-	})
+	s.clearFenceRuntime(id.String())
+	s.emitMetadataDelete(metadataTypeFence, id.String(), owner)
 	return nil
 }
 
 // ListFenceLocations returns active latest locations currently inside a fence.
 func (s *Service) ListFenceLocations(ctx context.Context, id openapi_types.UUID) ([]gen.Location, error) {
-	fence, err := s.GetFence(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	locations := s.processingState().ListLatestLocations()
-	filtered := make([]gen.Location, 0, len(locations))
-	for _, location := range locations {
-		if fenceContainsLocation(fence, location) {
-			filtered = append(filtered, location)
-		}
-	}
-	sort.Slice(filtered, func(i, j int) bool {
-		return locationTime(filtered[i]).After(locationTime(filtered[j]))
-	})
-	return filtered, nil
+	return s.ListFenceLocationsQuery(ctx, id, false)
 }
 
 // ListFenceProviders returns providers with active latest locations inside a fence.
 func (s *Service) ListFenceProviders(ctx context.Context, id openapi_types.UUID) ([]gen.LocationProvider, error) {
-	locations, err := s.ListFenceLocations(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]struct{}{}
-	providers := make([]gen.LocationProvider, 0, len(locations))
-	for _, location := range locations {
-		if _, ok := seen[location.ProviderId]; ok {
-			continue
-		}
-		provider, ok := s.providerByID(ctx, location.ProviderId)
-		if !ok {
-			continue
-		}
-		seen[location.ProviderId] = struct{}{}
-		providers = append(providers, provider)
-	}
-	return providers, nil
+	return s.ListFenceProvidersQuery(ctx, id, false)
 }
 
-// ProcessLocations validates, stores, and republishes provider location
-// updates.
+// ProcessLocations checks a bound caller's provider scope across the batch
+// before validating, storing, and republishing provider location updates.
 func (s *Service) ProcessLocations(ctx context.Context, locations []gen.Location) error {
-	for _, location := range locations {
+	if s.UsesDurableIngress() && len(locations) > maxObservationBatch {
+		return badRequest("observation batches may contain at most 1024 items")
+	}
+	if providerID := boundIngressProvider(ctx); providerID != "" {
+		for _, location := range locations {
+			if location.ProviderId != providerID {
+				return ingressProviderForbidden()
+			}
+		}
+	}
+	if err := s.validateExplicitTracks(ctx, locations); err != nil {
+		return err
+	}
+	if err := s.validateWorkspaceObservationSources(ctx, locations); err != nil {
+		return err
+	}
+	if s.cfg.AppendObservations != nil {
+		return s.appendLocations(ctx, locations)
+	}
+	for _, input := range locations {
+		location := s.applyLocationDefaults(ctx, input)
+		if locationCRS(location) == "local" {
+			if _, err := s.zoneForLocationSource(ctx, location); err != nil {
+				return err
+			}
+		}
 		resolvedLocation, err := s.resolveLocationTrackables(ctx, location)
 		if err != nil {
 			return err
@@ -1117,7 +1372,7 @@ func (s *Service) resolveLocationTrackables(ctx context.Context, location gen.Lo
 		}
 		matches = trackablesForProvider(trackables, providerID)
 	}
-	if len(matches) != 1 {
+	if len(matches) == 0 {
 		return location, nil
 	}
 
@@ -1125,7 +1380,10 @@ func (s *Service) resolveLocationTrackables(ctx context.Context, location gen.Lo
 	if err != nil {
 		return gen.Location{}, err
 	}
-	trackableIDs := gen.StringIdList{matches[0].Id.String()}
+	trackableIDs := make(gen.StringIdList, 0, len(matches))
+	for _, trackable := range matches {
+		trackableIDs = append(trackableIDs, trackable.Id.String())
+	}
 	out.Trackables = &trackableIDs
 	associated := true
 	out.Associated = &associated
@@ -1145,10 +1403,38 @@ func trackablesForProvider(trackables []gen.Trackable, providerID string) []gen.
 	return matches
 }
 
-// ProcessProximities validates, resolves, and republishes provider proximity
-// updates.
+// ProcessProximities checks a bound caller's provider scope across the batch
+// before validating, resolving, and republishing provider proximity updates.
 func (s *Service) ProcessProximities(ctx context.Context, proximities []gen.Proximity) error {
-	for _, proximity := range proximities {
+	if s.UsesDurableIngress() && len(proximities) > maxObservationBatch {
+		return badRequest("observation batches may contain at most 1024 items")
+	}
+	if providerID := boundIngressProvider(ctx); providerID != "" {
+		for _, proximity := range proximities {
+			if proximity.ProviderId != providerID {
+				return ingressProviderForbidden()
+			}
+		}
+		if len(proximities) != 0 {
+			return badRequest("workspace providers require an explicit trackable and cannot accept proximity observations")
+		}
+	}
+	if len(s.cfg.ExplicitTrackableProviders) != 0 {
+		for _, proximity := range proximities {
+			if s.cfg.ExplicitTrackableProviders.Requires(proximity.ProviderId) {
+				return badRequest("provider requires an explicit trackable and cannot accept proximity observations")
+			}
+		}
+	}
+	if s.cfg.AppendObservations != nil {
+		return s.appendProximities(ctx, proximities)
+	}
+	for _, input := range proximities {
+		proximity := input
+		if proximity.TimestampGenerated == nil {
+			now := s.now().UTC()
+			proximity.TimestampGenerated = &now
+		}
 		itemCtx := observability.WithIngestTransport(ctx, observability.IngestTransportFromContext(ctx))
 		itemCtx, span := s.telemetry().StartSpan(itemCtx, "hub.ingest.proximity",
 			attribute.String("provider_id", proximity.ProviderId),
@@ -1156,7 +1442,7 @@ func (s *Service) ProcessProximities(ctx context.Context, proximities []gen.Prox
 			attribute.String("source", proximity.Source),
 		)
 		start := time.Now()
-		if strings.TrimSpace(proximity.ProviderId) == "" || strings.TrimSpace(proximity.ProviderType) == "" || strings.TrimSpace(proximity.Source) == "" {
+		if strings.TrimSpace(proximity.ProviderId) == "" || !validTechnology(proximity.ProviderType) || strings.TrimSpace(proximity.Source) == "" {
 			err := badRequest("proximity entries require provider_id, provider_type, and source")
 			span.RecordError(err)
 			s.telemetry().RecordIngestRecord(itemCtx, "proximity", "invalid")
@@ -1173,6 +1459,11 @@ func (s *Service) ProcessProximities(ctx context.Context, proximities []gen.Prox
 		if err != nil {
 			span.RecordError(err)
 			s.telemetry().RecordIngestRecord(itemCtx, "proximity", "failed")
+			span.End()
+			return err
+		}
+		location, err = s.resolveLocationTrackables(itemCtx, location)
+		if err != nil {
 			span.End()
 			return err
 		}
@@ -1200,15 +1491,19 @@ func (s *Service) publishProximity(proximity gen.Proximity) error {
 	return nil
 }
 
-func (s *Service) locationFromProximity(ctx context.Context, proximity gen.Proximity) (gen.Location, error) {
+func (s *Service) locationFromProximity(ctx context.Context, proximity gen.Proximity) (_ gen.Location, err error) {
 	start := time.Now()
-	zones, err := s.ListZones(ctx)
+	outcome := "no_change"
+	defer func() {
+		s.telemetry().RecordMachineEvaluation(ctx, "proximity_hysteresis", "observation", "live", outcome, time.Since(start), err)
+	}()
+	zone, err := s.zoneForLocationSource(ctx, gen.Location{Source: proximity.Source})
 	if err != nil {
 		return gen.Location{}, err
 	}
 	now := s.now()
 	policyDefaults := s.defaultProximityResolutionPolicy()
-	candidate, err := resolveProximityCandidate(proximity, zones, policyDefaults)
+	candidate, err := resolveProximityCandidate(proximity, []gen.Zone{zone}, policyDefaults)
 	if err != nil {
 		return gen.Location{}, err
 	}
@@ -1217,15 +1512,23 @@ func (s *Service) locationFromProximity(ctx context.Context, proximity gen.Proxi
 	if err != nil {
 		return gen.Location{}, err
 	}
-	currentZone := findZoneByID(zones, state.ResolvedZoneID)
+	currentZone, err := s.proximityStateZone(ctx, state.ResolvedZoneID)
+	if err != nil {
+		return gen.Location{}, err
+	}
 	resolution, clearState, err := resolveProximity(proximity, candidate, currentZone, state, policyDefaults, now)
 	if err != nil {
 		return gen.Location{}, err
 	}
 	if clearState {
+		if state.ResolvedZoneID != "" {
+			outcome = "exit"
+		}
 		s.processingState().DeleteProximityState(stateKey)
 	} else if err := s.storeProximityState(ctx, stateKey, resolution.State, resolution.Policy.StaleStateTTL); err != nil {
 		return gen.Location{}, err
+	} else if state.ResolvedZoneID != resolution.State.ResolvedZoneID {
+		outcome = "zone_change"
 	}
 	s.telemetry().RecordProcessingDuration(ctx, "proximity_resolution", "proximity", time.Since(start))
 	return deriveLocationFromProximity(proximity, resolution.Zone, resolution.Sticky), nil
@@ -1260,6 +1563,22 @@ func (s *Service) storeProximityState(ctx context.Context, key string, state pro
 	_ = ctx
 	s.processingState().SetProximityState(key, state, ttl)
 	return nil
+}
+
+func (s *Service) proximityStateZone(ctx context.Context, id string) (*gen.Zone, error) {
+	zoneID, err := uuid.Parse(id)
+	if err != nil {
+		return nil, nil
+	}
+	zone, err := s.GetZone(ctx, zoneID)
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) && httpErr.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &zone, nil
 }
 
 func resolveProximityCandidate(proximity gen.Proximity, zones []gen.Zone, defaults proximityResolutionPolicy) (resolvedProximity, error) {
@@ -1313,7 +1632,7 @@ func resolveProximity(proximity gen.Proximity, candidate resolvedProximity, curr
 		current.State.LastEmittedAt = now
 		return current, false, nil
 	}
-	if zonesWithinBoundaryGrace(current.Zone, current.Policy, candidate.Zone, candidate.Policy) && now.Sub(state.LastConfirmedAt) <= current.Policy.ExitGraceDuration {
+	if current.Policy.ExitGraceDuration > 0 && zonesWithinBoundaryGrace(current.Zone, current.Policy, candidate.Zone, candidate.Policy) && now.Sub(state.LastConfirmedAt) <= current.Policy.ExitGraceDuration {
 		current.Sticky = true
 		current.State.LastEmittedAt = now
 		return current, false, nil
@@ -1348,10 +1667,11 @@ func resolvedZoneFromCurrent(zone gen.Zone, defaults proximityResolutionPolicy) 
 }
 
 func deriveLocationFromProximity(proximity gen.Proximity, zone gen.Zone, sticky bool) gen.Location {
-	crs := "local"
+	crs := "EPSG:4326"
 	properties := mergeProximityResolutionProperties(proximity.Properties, zone.Id.String(), sticky)
 	return gen.Location{
 		Accuracy:           proximity.Accuracy,
+		Floor:              zone.Floor,
 		Crs:                &crs,
 		Position:           *zone.Position,
 		Properties:         properties,
@@ -1370,34 +1690,15 @@ func (s *Service) recordLocation(ctx context.Context, location gen.Location, ttl
 		return nil
 	}
 	s.telemetry().RecordIngestRecord(ctx, "location", "accepted")
-	s.processingState().SetLatestLocation(latestLocationKey(location.ProviderId, location.Source), location, ttl)
-	if location.Trackables != nil {
-		for _, trackableID := range *location.Trackables {
-			s.processingState().SetTrackableLocation(latestTrackableLocationKey(trackableID), location, ttl)
-		}
+	if !s.processingState().SetLatestLocation(latestLocationKey(location.ProviderId, location.Source), location, ttl) {
+		return s.processAssociatedTrackableCandidates(ctx, location)
 	}
 	if s.nativeQueue != nil {
 		s.nativeQueue.Submit(derivedLocationWork{Context: ctx, Location: location, EnqueuedAt: time.Now()})
 		s.telemetry().RecordProcessingDuration(ctx, "location_record", "location", time.Since(start))
 		return nil
 	}
-	if err := s.publishLocation(ctx, location); err != nil {
-		s.logger.Warn("location event emit failed", zap.Any("context", ctx), zap.Error(err), zap.String("provider_id", location.ProviderId))
-	}
-	motions, err := s.publishTrackableMotions(ctx, location)
-	if err != nil {
-		s.logger.Warn("trackable motion event emit failed", zap.Any("context", ctx), zap.Error(err), zap.String("provider_id", location.ProviderId))
-	}
-	if err := s.publishFenceEvents(ctx, location); err != nil {
-		s.logger.Warn("fence event emit failed", zap.Any("context", ctx), zap.Error(err), zap.String("provider_id", location.ProviderId))
-	}
-	if s.cfg.CollisionsEnabled {
-		if err := s.enqueueCollisionWork(ctx, motions); err != nil {
-			s.logger.Warn("collision event emit failed", zap.Any("context", ctx), zap.Error(err), zap.String("provider_id", location.ProviderId))
-		}
-	}
-	s.telemetry().RecordProcessingDuration(ctx, "location_record", "location", time.Since(start))
-	return nil
+	return s.processNativeLocation(ctx, location)
 }
 
 func (s *Service) processNativeLocation(ctx context.Context, location gen.Location) error {
@@ -1411,16 +1712,13 @@ func (s *Service) processNativeLocation(ctx context.Context, location gen.Locati
 		span.End()
 		return err
 	}
-	if !s.cfg.KalmanFilterEnabled {
-		if _, err := s.publishNativeTrackableMotions(stageCtx, location); err != nil {
-			span.RecordError(err)
-			span.End()
-			return err
-		}
-	}
 	if s.derivedQueue != nil {
 		s.derivedQueue.Submit(derivedLocationWork{Context: stageCtx, Location: location, EnqueuedAt: time.Now()})
+	} else if err := s.processDecisionLocation(stageCtx, location); err != nil {
+		span.End()
+		return err
 	}
+
 	s.telemetry().RecordProcessingDuration(stageCtx, "native_publication", "location", time.Since(start))
 	span.End()
 	return nil
@@ -1438,7 +1736,8 @@ func (s *Service) processDecisionLocation(ctx context.Context, location gen.Loca
 func (s *Service) processDecisionLocationBatch(ctx context.Context, batch []derivedLocationWork) error {
 	var batchErr error
 	for _, work := range batch {
-		stageCtx, span := s.telemetry().StartSpan(work.Context, "hub.process.decision_location",
+		workCtx := queuedLocationContext(ctx, work.Context)
+		stageCtx, span := s.telemetry().StartSpan(workCtx, "hub.process.decision_location",
 			attribute.String("provider_id", work.Location.ProviderId),
 			attribute.String("source", work.Location.Source),
 		)
@@ -1452,109 +1751,60 @@ func (s *Service) processDecisionLocationBatch(ctx context.Context, batch []deri
 
 func (s *Service) processDecisionLocationStage(stageCtx context.Context, span oteltrace.Span, location gen.Location) error {
 	start := time.Now()
-	results, err := s.decisionStage.Process(stageCtx, location)
-	if err != nil {
+	// Provider publication is independent of trackable rule selection.
+	if err := s.processDerivedLocation(stageCtx, location, true); err != nil {
 		span.RecordError(err)
-		s.telemetry().RecordProcessingDuration(stageCtx, "decision_stage", "location", time.Since(start))
 		return err
 	}
-	if len(results) == 0 {
-		s.telemetry().RecordProcessingDuration(stageCtx, "decision_stage", "location", time.Since(start))
-		return nil
-	}
-	var stageErr error
-	for _, result := range results {
-		if err := s.processDerivedLocation(stageCtx, result.Location, result.Emit); err != nil && stageErr == nil {
-			stageErr = err
-		}
-	}
-	if stageErr != nil {
-		span.RecordError(stageErr)
+	if err := s.processAssociatedTrackableCandidates(stageCtx, location); err != nil {
+		span.RecordError(err)
+		return err
 	}
 	s.telemetry().RecordProcessingDuration(stageCtx, "decision_stage", "location", time.Since(start))
-	return stageErr
+	return nil
 }
 
-func (s *Service) processDerivedLocation(ctx context.Context, location gen.Location, emit bool) error {
-	if s.bus == nil {
-		return nil
-	}
-	view := newDerivedLocationView(s, location)
-	if err := s.publishFenceEvents(ctx, location); err != nil {
-		return err
-	}
-	if emit && s.cfg.KalmanFilterEnabled {
-		if _, err := s.publishTrackableMotionsForLocation(ctx, location, view.NativeScope()); err != nil {
+func (s *Service) processAssociatedTrackableCandidates(ctx context.Context, location gen.Location) error {
+	for _, id := range stringSliceValue(location.Trackables) {
+		if err := s.processTrackableCandidate(ctx, id, location); err != nil {
 			return err
-		}
-	}
-	switch view.NativeScope() {
-	case ScopeLocal:
-		wgs84Location, ok, err := view.WGS84(ctx)
-		if err == nil && ok {
-			if err := s.publishFenceEvents(ctx, *wgs84Location); err != nil {
-				return err
-			}
-			if emit {
-				if err := s.publishLocationScope(ctx, *wgs84Location, ScopeEPSG4326); err != nil {
-					return err
-				}
-				wgs84Motions, err := s.publishTrackableMotionsForLocation(ctx, *wgs84Location, ScopeEPSG4326)
-				if err != nil {
-					return err
-				}
-				if s.cfg.CollisionsEnabled {
-					if err := s.enqueueCollisionWork(ctx, wgs84Motions); err != nil {
-						return err
-					}
-				}
-			} else if s.cfg.CollisionsEnabled {
-				wgs84Motions, err := s.buildTrackableMotionsForLocation(ctx, *wgs84Location)
-				if err != nil {
-					return err
-				}
-				if err := s.enqueueCollisionWork(ctx, wgs84Motions); err != nil {
-					return err
-				}
-			}
-		}
-	case ScopeEPSG4326:
-		if s.cfg.CollisionsEnabled {
-			wgs84Motions, err := s.buildTrackableMotionsForLocation(ctx, location)
-			if err != nil {
-				return err
-			}
-			if err := s.enqueueCollisionWork(ctx, wgs84Motions); err != nil {
-				return err
-			}
-		}
-		if emit {
-			localLocation, ok, err := view.Local(ctx)
-			if err == nil && ok {
-				if err := s.publishFenceEvents(ctx, *localLocation); err != nil {
-					return err
-				}
-				if err := s.publishLocationScope(ctx, *localLocation, ScopeLocal); err != nil {
-					return err
-				}
-				if _, err := s.publishTrackableMotionsForLocation(ctx, *localLocation, ScopeLocal); err != nil {
-					return err
-				}
-			}
-		} else {
-			localLocation, ok, err := view.Local(ctx)
-			if err == nil && ok {
-				if err := s.publishFenceEvents(ctx, *localLocation); err != nil {
-					return err
-				}
-			}
 		}
 	}
 	return nil
 }
 
+// processDerivedLocation publishes alternate provider projections. Trackable
+// decisions run separately, after selecting a significant provider observation.
+func (s *Service) processDerivedLocation(ctx context.Context, location gen.Location, emit bool) error {
+	if s.bus == nil {
+		return nil
+	}
+	view := newDerivedLocationView(s, location)
+	if err := s.publishFenceObservation(ctx, location, false); err != nil {
+		return err
+	}
+	var projected *gen.Location
+	var scope EventScope
+	var ok bool
+	var err error
+	if view.NativeScope() == ScopeLocal {
+		projected, ok, err = view.WGS84(ctx)
+		scope = ScopeEPSG4326
+	} else {
+		projected, ok, err = view.Local(ctx)
+		scope = ScopeLocal
+	}
+	if err != nil || !ok {
+		return nil
+	}
+	if emit {
+		return s.publishLocationScope(ctx, *projected, scope)
+	}
+	return nil
+}
+
 func (s *Service) enqueueCollisionWork(ctx context.Context, motions []gen.TrackableMotion) error {
-	if !s.cfg.CollisionsEnabled || len(motions) == 0 {
+	if !s.cfg.CollisionsEnabled || len(motions) == 0 || trackableWorkspace(ctx).Valid {
 		return nil
 	}
 	if s.collisionQueue == nil {
@@ -1569,11 +1819,7 @@ func (s *Service) enqueueCollisionWork(ctx context.Context, motions []gen.Tracka
 }
 
 func (s *Service) publishNativeLocation(ctx context.Context, location gen.Location) error {
-	return s.publishLocationScope(ctx, location, nativeLocationScope(location))
-}
-
-func (s *Service) publishNativeTrackableMotions(ctx context.Context, location gen.Location) ([]gen.TrackableMotion, error) {
-	return s.publishTrackableMotionsForLocation(ctx, location, nativeLocationScope(location))
+	return s.publishLocationScope(ctx, location, nativeLocationScope(location), true)
 }
 
 func (s *Service) publishLocation(ctx context.Context, location gen.Location) error {
@@ -1611,7 +1857,7 @@ func (s *Service) publishLocation(ctx context.Context, location gen.Location) er
 	return nil
 }
 
-func (s *Service) publishLocationScope(_ context.Context, location gen.Location, scope EventScope) error {
+func (s *Service) publishLocationScope(_ context.Context, location gen.Location, scope EventScope, native ...bool) error {
 	if s.bus == nil {
 		return nil
 	}
@@ -1623,68 +1869,9 @@ func (s *Service) publishLocationScope(_ context.Context, location gen.Location,
 	if err != nil {
 		return err
 	}
+	event.Native = len(native) > 0 && native[0]
 	s.bus.Emit(event)
 	return nil
-}
-
-func (s *Service) publishTrackableMotions(ctx context.Context, location gen.Location) ([]gen.TrackableMotion, error) {
-	if s.bus == nil || location.Trackables == nil {
-		return nil, nil
-	}
-	variants, err := s.locationVariants(ctx, location)
-	if err != nil {
-		return nil, err
-	}
-	wgsMotions := make([]gen.TrackableMotion, 0, len(*location.Trackables))
-	events := make([]Event, 0, len(*location.Trackables)*2)
-	for _, id := range *location.Trackables {
-		baseMotion := gen.TrackableMotion{Id: id}
-		if cache := s.metadataCache(); cache != nil {
-			if trackable, ok := cache.TrackableByID(id); ok {
-				baseMotion.Name = trackable.Name
-				baseMotion.Geometry = trackable.Geometry
-				baseMotion.Extrusion = trackable.Extrusion
-				baseMotion.Properties = trackable.Properties
-			}
-		} else if parsed, parseErr := uuid.Parse(id); parseErr == nil {
-			trackable, getErr := s.GetTrackable(ctx, openapi_types.UUID(parsed))
-			if getErr == nil {
-				baseMotion.Name = trackable.Name
-				baseMotion.Geometry = trackable.Geometry
-				baseMotion.Extrusion = trackable.Extrusion
-				baseMotion.Properties = trackable.Properties
-			}
-		}
-		if variants.Local != nil {
-			motion := baseMotion
-			motion.Location = *variants.Local
-			event, err := newEvent(EventTrackableMotion, ScopeLocal, locationTime(motion.Location), motion.Location.ProviderId, id, "", s.cfg.HubID, TrackableMotionEnvelope{Motion: motion})
-			if err != nil {
-				return nil, err
-			}
-			events = append(events, event)
-		}
-		if variants.WGS84 != nil {
-			motion := baseMotion
-			motion.Location = *variants.WGS84
-			event, err := newEvent(EventTrackableMotion, ScopeEPSG4326, locationTime(motion.Location), motion.Location.ProviderId, id, "", s.cfg.HubID, TrackableMotionEnvelope{Motion: motion})
-			if err != nil {
-				return nil, err
-			}
-			events = append(events, event)
-			wgsMotions = append(wgsMotions, motion)
-		}
-	}
-	s.bus.EmitBatch(events)
-	return wgsMotions, nil
-}
-
-func (s *Service) publishTrackableMotionsForLocation(ctx context.Context, location gen.Location, scope EventScope) ([]gen.TrackableMotion, error) {
-	motions, err := s.buildTrackableMotionsForLocation(ctx, location)
-	if err != nil {
-		return nil, err
-	}
-	return motions, s.publishTrackableMotionEvents(location.ProviderId, scope, motions)
 }
 
 func (s *Service) buildTrackableMotionsForLocation(ctx context.Context, location gen.Location) ([]gen.TrackableMotion, error) {
@@ -1698,21 +1885,29 @@ func (s *Service) buildTrackableMotionsForLocation(ctx context.Context, location
 			return nil, err
 		}
 		baseMotion.Location = location
+		if trackable, e := s.trackableByID(ctx, id); e == nil && trackable.Radius != nil {
+			baseMotion.Geometry = circularGeometry(location, trackableRadius(trackable))
+		}
 		motions = append(motions, baseMotion)
 	}
 	return motions, nil
 }
 
-func (s *Service) publishTrackableMotionEvents(providerID string, scope EventScope, motions []gen.TrackableMotion) error {
+func (s *Service) publishTrackableMotionEvents(providerID string, scope EventScope, motions []gen.TrackableMotion, originals []gen.TrackableMotion) error {
 	if s.bus == nil {
 		return nil
 	}
 	events := make([]Event, 0, len(motions))
-	for _, motion := range motions {
-		event, err := newEvent(EventTrackableMotion, scope, locationTime(motion.Location), providerID, motion.Id, "", s.cfg.HubID, TrackableMotionEnvelope{Motion: motion})
+	for i, motion := range motions {
+		envelope := TrackableMotionEnvelope{Motion: motion}
+		if i < len(originals) {
+			envelope.Original = &originals[i]
+		}
+		event, err := newEvent(EventTrackableMotion, scope, locationTime(motion.Location), providerID, motion.Id, "", s.cfg.HubID, envelope)
 		if err != nil {
 			return err
 		}
+		event.Native = envelope.Original != nil
 		events = append(events, event)
 	}
 	s.bus.EmitBatch(events)
@@ -1770,7 +1965,9 @@ func (s *Service) locationVariants(ctx context.Context, location gen.Location) (
 		variants := locationPublicationVariants{Local: &localCopy}
 		wgs84Location, err := s.locationToWGS84(ctx, location)
 		if err != nil {
-			s.logger.Warn("location wgs84 transform unavailable", zap.Error(err), zap.String("provider_id", location.ProviderId), zap.String("source", location.Source))
+			if s.logger != nil {
+				s.logger.Warn("location wgs84 transform unavailable", zap.Error(err), zap.String("provider_id", location.ProviderId), zap.String("source", location.Source))
+			}
 			return variants, nil
 		}
 		variants.WGS84 = &wgs84Location
@@ -1783,7 +1980,9 @@ func (s *Service) locationVariants(ctx context.Context, location gen.Location) (
 		variants := locationPublicationVariants{WGS84: &wgs84Location}
 		localLocation, err := s.locationToLocal(ctx, wgs84Location)
 		if err != nil {
-			s.logger.Warn("location local transform unavailable", zap.Error(err), zap.String("provider_id", location.ProviderId), zap.String("source", location.Source), zap.String("crs", rawCRS))
+			if s.logger != nil {
+				s.logger.Warn("location local transform unavailable", zap.Error(err), zap.String("provider_id", location.ProviderId), zap.String("source", location.Source), zap.String("crs", rawCRS))
+			}
 			return variants, nil
 		}
 		variants.Local = &localLocation
@@ -1807,7 +2006,11 @@ func (s *Service) locationToWGS84(ctx context.Context, location gen.Location) (g
 		if err != nil {
 			return gen.Location{}, err
 		}
-		transformer, err := s.transformCache.Get(zone)
+		cache := s.transformCache
+		if cache == nil {
+			cache = transform.NewCache()
+		}
+		transformer, err := cache.Get(zone)
 		if err != nil {
 			return gen.Location{}, err
 		}
@@ -1824,7 +2027,11 @@ func (s *Service) locationToWGS84(ctx context.Context, location gen.Location) (g
 		out.Position = point
 		return out, nil
 	default:
-		point, err := s.crsTransformer.ToWGS84(crs, location.Position)
+		projector := s.crsTransformer
+		if projector == nil {
+			projector = transform.NewCRSTransformer()
+		}
+		point, err := projector.ToWGS84(crs, location.Position)
 		if err != nil {
 			return gen.Location{}, err
 		}
@@ -1844,7 +2051,11 @@ func (s *Service) locationToLocal(ctx context.Context, wgs84Location gen.Locatio
 	if err != nil {
 		return gen.Location{}, err
 	}
-	transformer, err := s.transformCache.Get(zone)
+	cache := s.transformCache
+	if cache == nil {
+		cache = transform.NewCache()
+	}
+	transformer, err := cache.Get(zone)
 	if err != nil {
 		return gen.Location{}, err
 	}
@@ -1863,25 +2074,34 @@ func (s *Service) locationToLocal(ctx context.Context, wgs84Location gen.Locatio
 }
 
 func (s *Service) zoneForLocationSource(ctx context.Context, location gen.Location) (gen.Zone, error) {
+	if workspace := geometryWorkspaceID(ctx); workspace.Valid {
+		id, err := s.resolveWorkspaceZoneID(ctx, workspace, location.Source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return gen.Zone{}, notFound("location source zone not found")
+		}
+		if err != nil {
+			return gen.Zone{}, err
+		}
+		return s.GetZone(ctx, uuid.UUID(id.Bytes))
+	}
 	if cache := s.metadataCache(); cache != nil {
 		if zone, ok := cache.ZoneBySource(location.Source); ok {
 			return zone, nil
 		}
 		return gen.Zone{}, badRequest("location source did not match a known zone id or foreign_id")
 	}
-	zones, err := s.ListZones(ctx)
+	params := sqlcgen.ResolveUnscopedZoneIDParams{Reference: textParam(&location.Source)}
+	if zoneID, err := uuid.Parse(location.Source); err == nil && zoneID.String() == location.Source {
+		params.ZoneID = uuidParam(zoneID)
+	}
+	id, err := s.queries.ResolveUnscopedZoneID(ctx, params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return gen.Zone{}, badRequest("location source did not match a known zone id or foreign_id")
+	}
 	if err != nil {
 		return gen.Zone{}, err
 	}
-	for _, zone := range zones {
-		if zone.Id.String() == location.Source {
-			return zone, nil
-		}
-		if zone.ForeignId != nil && *zone.ForeignId == location.Source {
-			return zone, nil
-		}
-	}
-	return gen.Zone{}, badRequest("location source did not match a known zone id or foreign_id")
+	return s.GetZone(ctx, uuid.UUID(id.Bytes))
 }
 
 func (s *Service) invalidateZoneTransform(zoneID string) {
@@ -1891,164 +2111,34 @@ func (s *Service) invalidateZoneTransform(zoneID string) {
 	s.transformCache.Invalidate(zoneID)
 }
 
-func (s *Service) publishFenceEvents(ctx context.Context, location gen.Location) error {
-	stageCtx, span := s.telemetry().StartSpan(ctx, "hub.process.fence_events",
-		attribute.String("provider_id", location.ProviderId),
-		attribute.String("source", location.Source),
-		attribute.StringSlice("trackable_ids", stringSliceValue(location.Trackables)),
-	)
-	defer span.End()
-	start := time.Now()
-	if s.bus == nil || location.Trackables == nil {
-		return nil
-	}
-	point, err := point2D(location.Position)
-	if err != nil {
-		return nil
-	}
-	provider, hasProvider := s.providerByID(ctx, location.ProviderId)
-	fences, err := s.fenceCandidatesForLocation(ctx, location)
-	if err != nil {
-		return err
-	}
-	locationCandidates := make(map[string]gen.Fence, len(fences))
-	locationContains := make(map[string]fenceContainment, len(fences))
-	for _, fence := range fences {
-		fenceID := fence.Id.String()
-		locationCandidates[fenceID] = fence
-		containment, err := fenceContainmentForPoint(fence, point)
-		if err != nil {
-			continue
-		}
-		locationContains[fenceID] = containment
-	}
-	now := s.processingState().nowUTC()
-	for _, trackableID := range *location.Trackables {
-		trackable, err := s.trackableByID(ctx, trackableID)
-		hasTrackable := err == nil
-		activeFenceIDs := s.processingState().ListInsideFences(trackableID)
-		activeFenceSet := make(map[string]struct{}, len(activeFenceIDs))
-		for _, fenceID := range activeFenceIDs {
-			activeFenceSet[fenceID] = struct{}{}
-		}
-		trackableCandidates := make(map[string]gen.Fence, len(locationCandidates)+len(activeFenceIDs))
-		trackableContains := make(map[string]fenceContainment, len(locationContains)+len(activeFenceIDs))
-		for fenceID, fence := range locationCandidates {
-			trackableCandidates[fenceID] = fence
-			trackableContains[fenceID] = locationContains[fenceID]
-		}
-		for _, fenceID := range activeFenceIDs {
-			if _, ok := trackableCandidates[fenceID]; ok {
-				continue
-			}
-			fence, ok := s.fenceByID(ctx, fenceID)
-			if !ok {
-				s.processingState().ClearInsideFence(trackableID, fenceID)
-				continue
-			}
-			if !fenceMatchesFloor(fence, location) {
-				s.processingState().ClearInsideFence(trackableID, fenceID)
-				continue
-			}
-			trackableCandidates[fenceID] = fence
-			containment, err := fenceContainmentForPoint(fence, point)
-			if err != nil {
-				continue
-			}
-			trackableContains[fenceID] = containment
-		}
-		for fenceID, fence := range trackableCandidates {
-			containment := trackableContains[fenceID]
-			_, wasInside := activeFenceSet[fenceID]
-			policy := resolveFenceExitPolicy(fence, trackable, hasTrackable, provider, hasProvider)
-			switch {
-			case containment.Inside && !wasInside:
-				s.processingState().SetInsideFence(trackableID, fenceID, s.cfg.LocationTTL)
-				event := gen.FenceEvent{
-					EventType:   gen.RegionEntry,
-					FenceId:     fence.Id,
-					Id:          openapi_types.UUID(ids.NewUUID()),
-					ProviderId:  &location.ProviderId,
-					TrackableId: &trackableID,
-					EntryTime:   &now,
-					ForeignId:   fence.ForeignId,
-				}
-				if err := s.publishFenceEvent(ctx, fence, event); err != nil {
-					span.RecordError(err)
-					return err
-				}
-			case containment.Inside && wasInside:
-				s.processingState().SetInsideFence(trackableID, fenceID, s.cfg.LocationTTL)
-			case !containment.Inside && wasInside:
-				membership, ok := s.processingState().FenceMembershipState(trackableID, fenceID)
-				if !ok {
-					continue
-				}
-				if !exitReady(containment, policy, now, &membership) {
-					s.processingState().UpdateFenceMembershipState(trackableID, fenceID, s.cfg.LocationTTL, func(state *expiringFenceMembership) {
-						state.toleranceStartedAt = membership.toleranceStartedAt
-						state.exitPendingSince = membership.exitPendingSince
-					})
-					continue
-				}
-				if membership.exitPendingSince.IsZero() {
-					membership.exitPendingSince = now
-					s.processingState().UpdateFenceMembershipState(trackableID, fenceID, s.cfg.LocationTTL, func(state *expiringFenceMembership) {
-						state.toleranceStartedAt = membership.toleranceStartedAt
-						state.exitPendingSince = membership.exitPendingSince
-					})
-				}
-				if now.Sub(membership.exitPendingSince) < policy.ExitDelay {
-					continue
-				}
-				s.processingState().ClearInsideFence(trackableID, fenceID)
-				event := gen.FenceEvent{
-					EventType:   gen.RegionExit,
-					FenceId:     fence.Id,
-					Id:          openapi_types.UUID(ids.NewUUID()),
-					ProviderId:  &location.ProviderId,
-					TrackableId: &trackableID,
-					ExitTime:    &now,
-					ForeignId:   fence.ForeignId,
-				}
-				if err := s.publishFenceEvent(ctx, fence, event); err != nil {
-					span.RecordError(err)
-					return err
-				}
-			}
-		}
-	}
-	s.telemetry().RecordProcessingDuration(stageCtx, "fence_evaluation", "location", time.Since(start))
-	return nil
-}
-
-func exitReady(containment fenceContainment, policy fenceExitPolicy, now time.Time, membership *expiringFenceMembership) bool {
-	if containment.Inside {
-		membership.toleranceStartedAt = time.Time{}
-		membership.exitPendingSince = time.Time{}
-		return false
-	}
-	if policy.ExitTolerance <= 0 || containment.OutsideDistance > policy.ExitTolerance {
-		membership.toleranceStartedAt = time.Time{}
-		return true
-	}
-	if membership.toleranceStartedAt.IsZero() {
-		membership.toleranceStartedAt = now
-	}
-	if !policy.ToleranceTimeoutActive {
-		membership.exitPendingSince = time.Time{}
-		return false
-	}
-	if now.Sub(membership.toleranceStartedAt) >= policy.ToleranceTimeout {
-		return true
-	}
-	membership.exitPendingSince = time.Time{}
-	return false
-}
-
 func (s *Service) fenceCandidatesForLocation(ctx context.Context, location gen.Location) ([]gen.Fence, error) {
+	if geometryWorkspaceID(ctx).Valid {
+		fences, err := s.ListFences(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if cache := s.metadataCache(); cache != nil && locationCRS(location) == "EPSG:4326" {
+			snapshot := cache.current()
+			for i, fence := range fences {
+				if projected, ok := snapshot.worldFencesByID[fence.Id.String()]; ok {
+					fences[i] = projected
+				}
+			}
+		}
+		return fences, nil
+	}
 	if cache := s.metadataCache(); cache != nil {
-		return cache.FenceCandidates(location)
+		radius := 0.0
+		for _, id := range stringSliceValue(location.Trackables) {
+			if trackable, ok := cache.TrackableByID(id); ok {
+				radius = math.Max(radius, trackableRadius(trackable))
+			}
+		}
+		snapshot := cache.current()
+		if locationCRS(location) == "EPSG:4326" && snapshot.worldFenceIndexes != nil {
+			snapshot.fenceIndexes = snapshot.worldFenceIndexes
+		}
+		return snapshot.fenceCandidatesWithRadius(location, radius)
 	}
 	return s.ListFences(ctx)
 }
@@ -2065,24 +2155,37 @@ func (s *Service) providerByID(ctx context.Context, id string) (gen.LocationProv
 }
 
 func resolveFenceExitPolicy(fence gen.Fence, trackable gen.Trackable, hasTrackable bool, provider gen.LocationProvider, hasProvider bool) fenceExitPolicy {
-	policy := fenceExitPolicy{}
+	policy := fenceExitPolicy{FenceTimeout: -1, ToleranceTimeoutActive: true}
+	if duration, ok, infinite := decodePositiveOrMinusOneDuration(fence.Timeout); ok {
+		if infinite {
+			policy.FenceTimeout = -1
+		} else {
+			policy.FenceTimeout = duration
+		}
+	}
 	applyFencePolicyOverride(&policy, fence.ExitTolerance, fence.ToleranceTimeout, fence.ExitDelay)
+	if hasTrackable {
+		applyFencePolicyOverride(&policy, trackable.ExitTolerance, trackable.ToleranceTimeout, trackable.ExitDelay)
+	}
 	if hasProvider {
 		applyFencePolicyOverride(&policy, provider.ExitTolerance, provider.ToleranceTimeout, provider.ExitDelay)
 	}
-	if hasTrackable {
-		applyFencePolicyOverride(&policy, trackable.ExitTolerance, trackable.ToleranceTimeout, trackable.ExitDelay)
+	// Section 8.2.1.4: a tolerance region with an unset/zero tolerance
+	// timeout inherits the fence timeout. An explicit -1 stays infinite.
+	if policy.ExitTolerance > 0 && policy.ToleranceTimeout == 0 {
+		policy.ToleranceTimeout = policy.FenceTimeout
+		policy.ToleranceTimeoutActive = policy.FenceTimeout >= 0
 	}
 	return policy
 }
 
 func applyFencePolicyOverride(policy *fenceExitPolicy, exitTolerance *gen.PositiveNumber, toleranceTimeout *gen.PositiveOrMinusOne, exitDelay *gen.PositiveOrMinusOne) {
-	if exitTolerance != nil && *exitTolerance > 0 {
+	if exitTolerance != nil && *exitTolerance >= 0 {
 		policy.ExitTolerance = float64(*exitTolerance)
 	}
 	if timeout, ok, disabled := decodePositiveOrMinusOneDuration(toleranceTimeout); ok {
 		if disabled {
-			policy.ToleranceTimeout = 0
+			policy.ToleranceTimeout = -1
 			policy.ToleranceTimeoutActive = false
 		} else {
 			policy.ToleranceTimeout = timeout
@@ -2091,7 +2194,7 @@ func applyFencePolicyOverride(policy *fenceExitPolicy, exitTolerance *gen.Positi
 	}
 	if delay, ok, disabled := decodePositiveOrMinusOneDuration(exitDelay); ok {
 		if disabled {
-			policy.ExitDelay = 0
+			policy.ExitDelay = -1
 		} else {
 			policy.ExitDelay = delay
 		}
@@ -2106,10 +2209,17 @@ func decodePositiveOrMinusOneDuration(value *gen.PositiveOrMinusOne) (time.Durat
 		return 0, true, true
 	}
 	positive, err := value.AsPositiveNumber()
-	if err != nil || positive <= 0 {
+	if err != nil || positive < 0 {
 		return 0, false, false
 	}
-	return time.Duration(float64(positive) * float64(time.Millisecond)), true, false
+	milliseconds := float64(positive)
+	if math.IsNaN(milliseconds) || math.IsInf(milliseconds, 0) {
+		return 0, false, false
+	}
+	if milliseconds >= float64(math.MaxInt64)/float64(time.Millisecond) {
+		return time.Duration(math.MaxInt64), true, false
+	}
+	return time.Duration(milliseconds * float64(time.Millisecond)), true, false
 }
 
 func (s *Service) fenceByID(ctx context.Context, fenceID string) (gen.Fence, bool) {
@@ -2142,115 +2252,6 @@ func (s *Service) publishFenceEvent(_ context.Context, fence gen.Fence, event ge
 	return nil
 }
 
-func (s *Service) publishCollisionEvents(ctx context.Context, motions []gen.TrackableMotion) error {
-	stageCtx, span := s.telemetry().StartSpan(ctx, "hub.process.collision_events")
-	defer span.End()
-	start := time.Now()
-	if s.bus == nil || !s.cfg.CollisionsEnabled || len(motions) == 0 {
-		return nil
-	}
-	activeMotions := s.processingState().ListActiveMotions()
-	indexedActiveMotions := make([]indexedCollisionMotion, 0, len(activeMotions))
-	for _, motion := range activeMotions {
-		point, err := point2D(motion.Location.Position)
-		if err != nil {
-			continue
-		}
-		indexed, ok := newIndexedCollisionMotion(motion, point)
-		if !ok {
-			continue
-		}
-		indexedActiveMotions = append(indexedActiveMotions, indexed)
-	}
-	activeMotionIndex := newCollisionSpatialIndex(indexedActiveMotions)
-	trackablesByID := make(map[string]gen.Trackable, len(activeMotions)+len(motions))
-	getTrackable := func(id string) (gen.Trackable, bool) {
-		if trackable, ok := trackablesByID[id]; ok {
-			return trackable, true
-		}
-		trackable, err := s.trackableByID(ctx, id)
-		if err != nil {
-			return gen.Trackable{}, false
-		}
-		trackablesByID[id] = trackable
-		return trackable, true
-	}
-	maxActiveRadiusMeters := s.cfg.CollisionDefaultRadiusMeters
-	for _, motion := range indexedActiveMotions {
-		trackable, ok := getTrackable(motion.motion.Id)
-		if !ok {
-			continue
-		}
-		radius := effectiveRadiusMeters(trackable, s.cfg.CollisionDefaultRadiusMeters)
-		if radius > maxActiveRadiusMeters {
-			maxActiveRadiusMeters = radius
-		}
-	}
-	for _, motion := range motions {
-		s.processingState().SetMotion(motion.Id, motion, s.cfg.CollisionStateTTL)
-		leftTrackable, ok := getTrackable(motion.Id)
-		if !ok {
-			continue
-		}
-		leftPoint, err := point2D(motion.Location.Position)
-		if err != nil {
-			continue
-		}
-		searchDistanceMeters := effectiveRadiusMeters(leftTrackable, s.cfg.CollisionDefaultRadiusMeters) + maxActiveRadiusMeters
-		for _, candidate := range activeMotionIndex.Nearby(motion.Location, leftPoint, searchDistanceMeters) {
-			otherID := candidate.motion.Id
-			if otherID == motion.Id {
-				continue
-			}
-			pairKey := collisionPairKey(motion.Id, otherID)
-			otherMotion := candidate.motion
-			otherPoint := candidate.point
-			otherTrackable, ok := getTrackable(otherID)
-			if !ok {
-				continue
-			}
-			if !motionsMayCollide(motion, leftPoint, leftTrackable, otherMotion, otherPoint, otherTrackable, s.cfg.CollisionDefaultRadiusMeters) {
-				s.processingState().DeleteCollisionState(pairKey)
-				continue
-			}
-			event, active, err := s.evaluateCollision(motion, leftPoint, leftTrackable, otherMotion, otherPoint, otherTrackable)
-			if err != nil {
-				span.RecordError(err)
-				return err
-			}
-			if !active {
-				if event != nil {
-					busEvent, err := newEvent(EventCollisionEvent, ScopeEPSG4326, timeValue(event.CollisionTime), motion.Location.ProviderId, motion.Id, "", s.cfg.HubID, CollisionEnvelope{Event: *event})
-					if err != nil {
-						span.RecordError(err)
-						return err
-					}
-					s.bus.Emit(busEvent)
-				}
-				s.processingState().DeleteCollisionState(pairKey)
-				continue
-			}
-			if event == nil {
-				continue
-			}
-			s.processingState().SetCollisionState(pairKey, activeCollisionState{
-				Active:      true,
-				StartTime:   timeValue(event.StartTime),
-				LastSeen:    timeValue(event.CollisionTime),
-				LastEmitted: timeValue(event.CollisionTime),
-			}, s.cfg.CollisionStateTTL)
-			busEvent, err := newEvent(EventCollisionEvent, ScopeEPSG4326, timeValue(event.CollisionTime), motion.Location.ProviderId, motion.Id, "", s.cfg.HubID, CollisionEnvelope{Event: *event})
-			if err != nil {
-				span.RecordError(err)
-				return err
-			}
-			s.bus.Emit(busEvent)
-		}
-	}
-	s.telemetry().RecordProcessingDuration(stageCtx, "collision_evaluation", "location", time.Since(start))
-	return nil
-}
-
 func (s *Service) trackableByID(ctx context.Context, id string) (gen.Trackable, error) {
 	if cache := s.metadataCache(); cache != nil {
 		if trackable, ok := cache.TrackableByID(id); ok {
@@ -2265,114 +2266,27 @@ func (s *Service) trackableByID(ctx context.Context, id string) (gen.Trackable, 
 }
 
 type activeCollisionState struct {
-	Active      bool      `json:"active"`
-	StartTime   time.Time `json:"start_time"`
-	LastSeen    time.Time `json:"last_seen"`
-	LastEmitted time.Time `json:"last_emitted"`
+	timers         exitTimers
+	leftMotion     gen.TrackableMotion
+	rightMotion    gen.TrackableMotion
+	leftTrackable  gen.Trackable
+	rightTrackable gen.Trackable
+	distance       float64
+	Active         bool      `json:"active"`
+	StartTime      time.Time `json:"start_time"`
+	LastSeen       time.Time `json:"last_seen"`
+	LastEmitted    time.Time `json:"last_emitted"`
 }
 
-type collisionSpatialCell struct {
-	space string
-	x     int
-	y     int
-}
-
-type indexedCollisionMotion struct {
-	motion gen.TrackableMotion
-	point  [2]float64
-	x      float64
-	y      float64
-	space  string
-}
-
-type collisionSpatialIndex struct {
-	cells map[collisionSpatialCell][]indexedCollisionMotion
-}
-
-func newCollisionSpatialIndex(motions []indexedCollisionMotion) collisionSpatialIndex {
-	index := collisionSpatialIndex{cells: make(map[collisionSpatialCell][]indexedCollisionMotion, len(motions))}
-	for _, motion := range motions {
-		cell := collisionSpatialCell{
-			space: motion.space,
-			x:     collisionSpatialCellIndex(motion.x),
-			y:     collisionSpatialCellIndex(motion.y),
-		}
-		index.cells[cell] = append(index.cells[cell], motion)
-	}
-	return index
-}
-
-func (i collisionSpatialIndex) Nearby(location gen.Location, point [2]float64, searchDistanceMeters float64) []indexedCollisionMotion {
-	space, x, y, paddingFactor, ok := collisionSpatialPoint(location, point)
-	if !ok {
-		return nil
-	}
-	radiusCells := int(math.Ceil((searchDistanceMeters * paddingFactor) / collisionSpatialCellSizeMeters))
-	if radiusCells < 1 {
-		radiusCells = 1
-	}
-	candidates := make([]indexedCollisionMotion, 0)
-	baseX := collisionSpatialCellIndex(x)
-	baseY := collisionSpatialCellIndex(y)
-	for dx := -radiusCells; dx <= radiusCells; dx++ {
-		for dy := -radiusCells; dy <= radiusCells; dy++ {
-			cell := collisionSpatialCell{space: space, x: baseX + dx, y: baseY + dy}
-			candidates = append(candidates, i.cells[cell]...)
-		}
-	}
-	return candidates
-}
-
-func newIndexedCollisionMotion(motion gen.TrackableMotion, point [2]float64) (indexedCollisionMotion, bool) {
-	space, x, y, _, ok := collisionSpatialPoint(motion.Location, point)
-	if !ok {
-		return indexedCollisionMotion{}, false
-	}
-	return indexedCollisionMotion{
-		motion: motion,
-		point:  point,
-		x:      x,
-		y:      y,
-		space:  space,
-	}, true
-}
-
-func (s *Service) evaluateCollision(leftMotion gen.TrackableMotion, leftPoint [2]float64, leftTrackable gen.Trackable, rightMotion gen.TrackableMotion, rightPoint [2]float64, rightTrackable gen.Trackable) (*gen.CollisionEvent, bool, error) {
-	colliding, area, distance := motionsCollide(leftMotion, leftTrackable, rightMotion, rightTrackable, leftPoint, rightPoint, s.cfg.CollisionDefaultRadiusMeters)
-	key := collisionPairKey(leftMotion.Id, rightMotion.Id)
-	var state activeCollisionState
-	if existing, ok := s.processingState().GetCollisionState(key); ok {
-		state = existing
-	}
-	if !colliding {
-		if !state.Active {
-			return nil, false, nil
-		}
-		now := s.now().UTC()
-		event := collisionEventForPair(gen.CollisionEnd, now, state.StartTime, leftMotion, leftTrackable, rightMotion, rightTrackable, area, distance, s.cfg.CollisionDefaultRadiusMeters)
-		event.EndTime = &now
-		return &event, false, nil
-	}
-	now := s.now().UTC()
-	if !state.Active {
-		event := collisionEventForPair(gen.CollisionStart, now, now, leftMotion, leftTrackable, rightMotion, rightTrackable, area, distance, s.cfg.CollisionDefaultRadiusMeters)
-		return &event, true, nil
-	}
-	if s.cfg.CollisionCollidingDebounce > 0 && !state.LastEmitted.IsZero() && now.Sub(state.LastEmitted) < s.cfg.CollisionCollidingDebounce {
-		return nil, true, nil
-	}
-	event := collisionEventForPair(gen.Colliding, now, state.StartTime, leftMotion, leftTrackable, rightMotion, rightTrackable, area, distance, s.cfg.CollisionDefaultRadiusMeters)
-	return &event, true, nil
-}
-
-func collisionEventForPair(kind gen.CollisionEventCollisionType, at, start time.Time, leftMotion gen.TrackableMotion, leftTrackable gen.Trackable, rightMotion gen.TrackableMotion, rightTrackable gen.Trackable, area *gen.CollisionEvent_CollisionArea, distance float32, defaultRadiusMeters float64) gen.CollisionEvent {
+// CollisionEventForPair builds an OMLOX event with the triggering asset first.
+func CollisionEventForPair(id uuid.UUID, kind gen.CollisionEventCollisionType, at, start time.Time, leftMotion gen.TrackableMotion, leftTrackable gen.Trackable, rightMotion gen.TrackableMotion, rightTrackable gen.Trackable, area *gen.CollisionEvent_CollisionArea, distance float64) gen.CollisionEvent {
 	event := gen.CollisionEvent{
-		Id:            openapi_types.UUID(ids.NewUUID()),
+		Id:            id,
 		CollisionType: kind,
 		CollisionTime: &at,
 		Collisions: []gen.Collision{
-			collisionFromMotion(leftMotion, leftTrackable, defaultRadiusMeters),
-			collisionFromMotion(rightMotion, rightTrackable, defaultRadiusMeters),
+			collisionFromMotion(leftMotion, leftTrackable),
+			collisionFromMotion(rightMotion, rightTrackable),
 		},
 		CenterDistance: &distance,
 	}
@@ -2382,10 +2296,13 @@ func collisionEventForPair(kind gen.CollisionEventCollisionType, at, start time.
 	if area != nil {
 		event.CollisionArea = area
 	}
+	if kind == gen.CollisionEnd {
+		event.EndTime = &at
+	}
 	return event
 }
 
-func collisionFromMotion(motion gen.TrackableMotion, trackable gen.Trackable, defaultRadiusMeters float64) gen.Collision {
+func collisionFromMotion(motion gen.TrackableMotion, trackable gen.Trackable) gen.Collision {
 	id := uuid.Nil
 	if parsed, err := uuid.Parse(motion.Id); err == nil {
 		id = parsed
@@ -2395,28 +2312,25 @@ func collisionFromMotion(motion gen.TrackableMotion, trackable gen.Trackable, de
 		geometry = trackable.Geometry
 	}
 	if geometry == nil {
-		geometry = pointSquarePolygon(motion.Location, effectiveRadiusMeters(trackable, defaultRadiusMeters))
+		geometry = circularGeometry(motion.Location, trackableRadius(trackable))
 	}
 	return gen.Collision{
 		Id:         openapi_types.UUID(id),
-		ObjectType: string(trackable.Type),
+		ObjectType: gen.CollisionObjectTypeTrackable,
 		Position:   motion.Location.Position,
 		Geometry:   *geometry,
+		Floor:      motion.Location.Floor,
 	}
 }
 
-func motionsCollide(leftMotion gen.TrackableMotion, leftTrackable gen.Trackable, rightMotion gen.TrackableMotion, rightTrackable gen.Trackable, leftPoint, rightPoint [2]float64, defaultRadiusMeters float64) (bool, *gen.CollisionEvent_CollisionArea, float32) {
+func motionsCollide(leftMotion gen.TrackableMotion, leftTrackable gen.Trackable, rightMotion gen.TrackableMotion, rightTrackable gen.Trackable, leftPoint, rightPoint [2]float64, defaultRadiusMeters float64) (bool, *gen.CollisionEvent_CollisionArea, float64) {
 	distanceSquared := collisionDistanceSquaredMeters(leftMotion.Location, rightMotion.Location, leftPoint, rightPoint)
 	distanceMeters := math.Sqrt(distanceSquared)
-	distance := float32(distanceMeters)
-	if leftMotion.Geometry != nil && rightMotion.Geometry != nil && polygonsOverlap(*leftMotion.Geometry, *rightMotion.Geometry) {
-		area := collisionAreaPoint(midpoint(leftPoint, rightPoint))
-		return true, &area, distance
-	}
+	distance := float64(distanceMeters)
 	radius := effectiveRadiusMeters(leftTrackable, defaultRadiusMeters) + effectiveRadiusMeters(rightTrackable, defaultRadiusMeters)
-	if distanceSquared <= radius*radius {
-		area := collisionAreaPoint(midpoint(leftPoint, rightPoint))
-		return true, &area, distance
+	if distanceSquared <= radius*radius && locationHeightGap(leftMotion.Location, leftTrackable.Extrusion, rightMotion.Location, rightTrackable.Extrusion) == 0 {
+		area := circularIntersection(leftMotion.Location, rightMotion.Location, trackableRadius(leftTrackable), trackableRadius(rightTrackable))
+		return true, area, distance
 	}
 	return false, nil, distance
 }
@@ -2468,11 +2382,11 @@ func proximityTime(proximity gen.Proximity) time.Time {
 }
 
 func fenceEventTime(event gen.FenceEvent) time.Time {
-	if event.EntryTime != nil {
-		return *event.EntryTime
-	}
 	if event.ExitTime != nil {
 		return *event.ExitTime
+	}
+	if event.EntryTime != nil {
+		return *event.EntryTime
 	}
 	return time.Time{}
 }
@@ -2498,7 +2412,7 @@ func fenceGeoJSONFeatureCollection(fence gen.Fence, event gen.FenceEvent) (GeoJS
 		Features: []GeoJSONFeature{{
 			Type:       "Feature",
 			Geometry:   region,
-			Properties: fenceEventProperties(event),
+			Properties: fenceGeoJSONProperties(fence, event),
 		}},
 	}, nil
 }
@@ -2572,59 +2486,18 @@ func fenceRegionGeometry(region gen.Fence_Region) (any, error) {
 	return nil, badRequest("unsupported fence region geometry")
 }
 
-func midpoint(left, right [2]float64) [2]float64 {
-	return [2]float64{(left[0] + right[0]) / 2, (left[1] + right[1]) / 2}
-}
-
 func collisionAreaPoint(point [2]float64) gen.CollisionEvent_CollisionArea {
 	area := gen.CollisionEvent_CollisionArea{}
 	geo := gen.Point{Type: "Point"}
-	_ = geo.Coordinates.FromGeoJsonPosition2D([]float32{float32(point[0]), float32(point[1])})
+	_ = geo.Coordinates.FromGeoJsonPosition2D([]float64{float64(point[0]), float64(point[1])})
 	_ = area.FromPoint(geo)
 	return area
 }
 
 const defaultCollisionRadiusMeters = 0.5
-const collisionSpatialCellSizeMeters = 100.0
-const collisionSpatialWGS84PaddingFactor = 2.0
 
-func effectiveRadiusMeters(trackable gen.Trackable, defaultRadiusMeters float64) float64 {
-	if trackable.Radius != nil && *trackable.Radius > 0 {
-		return float64(*trackable.Radius)
-	}
-	if defaultRadiusMeters > 0 {
-		return defaultRadiusMeters
-	}
-	return defaultCollisionRadiusMeters
-}
-
-func collisionSpatialCellIndex(value float64) int {
-	return int(math.Floor(value / collisionSpatialCellSizeMeters))
-}
-
-func collisionSpatialPoint(location gen.Location, point [2]float64) (space string, x, y, paddingFactor float64, ok bool) {
-	crs := strings.TrimSpace(locationCRS(location))
-	if crs == "" {
-		crs = "local"
-	}
-	if crs == "EPSG:4326" {
-		projectedX, projectedY, valid := wgs84PointToWebMercator(point)
-		return crs, projectedX, projectedY, collisionSpatialWGS84PaddingFactor, valid
-	}
-	return crs, point[0], point[1], 1, true
-}
-
-func wgs84PointToWebMercator(point [2]float64) (float64, float64, bool) {
-	lon := point[0]
-	lat := point[1]
-	if lon < -180 || lon > 180 || lat < -90 || lat > 90 {
-		return 0, 0, false
-	}
-	lat = math.Max(math.Min(lat, 85.05112878), -85.05112878)
-	x := 6378137.0 * degreesToRadians(lon)
-	latRad := degreesToRadians(lat)
-	y := 6378137.0 * math.Log(math.Tan(math.Pi/4+latRad/2))
-	return x, y, true
+func effectiveRadiusMeters(trackable gen.Trackable, _ float64) float64 {
+	return trackableRadius(trackable)
 }
 
 func pointSquarePolygon(location gen.Location, radiusMeters float64) *gen.Polygon {
@@ -2648,7 +2521,7 @@ func squarePolygon(center [2]float64, crs string, radiusMeters float64) *gen.Pol
 	}
 	for _, p := range points {
 		pos := gen.GeoJsonPosition{}
-		_ = pos.FromGeoJsonPosition2D([]float32{float32(p[0]), float32(p[1])})
+		_ = pos.FromGeoJsonPosition2D([]float64{float64(p[0]), float64(p[1])})
 		ring = append(ring, pos)
 	}
 	polygon.Coordinates = [][]gen.GeoJsonPosition{ring}
@@ -2668,7 +2541,7 @@ func collisionAxisDistancesMeters(leftLocation, rightLocation gen.Location, left
 		// thresholds the hub currently evaluates, but it is not intended for
 		// long-distance navigation or great-circle measurements.
 		latRad := degreesToRadians((leftPoint[1] + rightPoint[1]) / 2)
-		return metersPerLongitudeDegreeAtLatitude(latRad) * math.Abs(leftPoint[0]-rightPoint[0]), metersPerLatitudeDegree * math.Abs(leftPoint[1]-rightPoint[1])
+		return metersPerLongitudeDegreeAtLatitude(latRad) * math.Abs(math.Remainder(leftPoint[0]-rightPoint[0], 360)), metersPerLatitudeDegree * math.Abs(leftPoint[1]-rightPoint[1])
 	}
 	return math.Abs(leftPoint[0] - rightPoint[0]), math.Abs(leftPoint[1] - rightPoint[1])
 }
@@ -2700,18 +2573,6 @@ func metersPerLongitudeDegreeAtLatitude(latitudeRadians float64) float64 {
 
 func degreesToRadians(value float64) float64 {
 	return value * math.Pi / 180
-}
-
-func polygonsOverlap(left, right gen.Polygon) bool {
-	leftBounds, err := polygonBounds(left)
-	if err != nil {
-		return false
-	}
-	rightBounds, err := polygonBounds(right)
-	if err != nil {
-		return false
-	}
-	return !(leftBounds.maxX < rightBounds.minX || rightBounds.maxX < leftBounds.minX || leftBounds.maxY < rightBounds.minY || rightBounds.maxY < leftBounds.minY)
 }
 
 type bounds struct {
@@ -2758,15 +2619,25 @@ func normalizeZone(body json.RawMessage, forcedID uuid.UUID) (gen.Zone, []byte, 
 		return gen.Zone{}, nil, badRequest("invalid zone payload")
 	}
 	t, _ := doc["type"].(string)
-	if strings.TrimSpace(t) == "" {
-		return gen.Zone{}, nil, badRequest("zone type is required")
+	if t != "uwb" && t != "wifi" && t != "rfid" && t != "ibeacon" {
+		return gen.Zone{}, nil, badRequest("zone type must be uwb, wifi, rfid, or ibeacon")
 	}
 	incomplete, _ := doc["incomplete_configuration"].(bool)
-	if (t == "rfid" || t == "ibeacon") && doc["position"] == nil {
-		return gen.Zone{}, nil, badRequest("zone position is required for rfid and ibeacon zones")
+	_, hasPosition := doc["position"]
+	_, hasGCPs := doc["ground_control_points"]
+	if incomplete && (hasPosition || hasGCPs) {
+		return gen.Zone{}, nil, badRequest("incomplete zones must omit position and ground_control_points")
 	}
-	if t != "rfid" && t != "ibeacon" && !incomplete && doc["ground_control_points"] == nil {
-		return gen.Zone{}, nil, badRequest("ground_control_points are required unless incomplete_configuration=true")
+	if !incomplete && (t == "rfid" || t == "ibeacon") {
+		if doc["position"] == nil {
+			return gen.Zone{}, nil, badRequest("complete proximity zones require a WGS84 position")
+		}
+		if hasGCPs {
+			return gen.Zone{}, nil, badRequest("proximity zones must omit ground_control_points")
+		}
+	}
+	if !incomplete && t != "rfid" && t != "ibeacon" && doc["ground_control_points"] == nil {
+		return gen.Zone{}, nil, badRequest("complete zones require ground_control_points")
 	}
 	if err := validateZoneProperties(doc["properties"]); err != nil {
 		return gen.Zone{}, nil, err
@@ -2785,6 +2656,19 @@ func normalizeZone(body json.RawMessage, forcedID uuid.UUID) (gen.Zone, []byte, 
 	zone, err := decodePayload[gen.Zone](payload)
 	if err != nil {
 		return gen.Zone{}, nil, badRequest("invalid zone payload")
+	}
+	if zone.Position != nil {
+		if err := validatePoint(*zone.Position, true); err != nil {
+			return gen.Zone{}, nil, err
+		}
+	}
+	if err := nonnegative("radius", zone.Radius); err != nil {
+		return gen.Zone{}, nil, err
+	}
+	if !incomplete && t != "rfid" && t != "ibeacon" {
+		if _, err := transform.NewLocalTransformer(zone); err != nil {
+			return gen.Zone{}, nil, badRequest(err.Error())
+		}
 	}
 	return zone, payload, nil
 }
@@ -2815,6 +2699,35 @@ func normalizeFence(body json.RawMessage, forcedID uuid.UUID) (gen.Fence, []byte
 	if err != nil {
 		return gen.Fence{}, nil, badRequest("invalid fence payload")
 	}
+	if err := validateLocationCRS(fence.Crs); err != nil {
+		return gen.Fence{}, nil, err
+	}
+	if err := validateElevation(fence.ElevationRef); err != nil {
+		return gen.Fence{}, nil, err
+	}
+	if err := nonnegative("radius", fence.Radius); err != nil {
+		return gen.Fence{}, nil, err
+	}
+	if err := nonnegative("extrusion", fence.Extrusion); err != nil {
+		return gen.Fence{}, nil, err
+	}
+	if err := validateExitSettings(fence.ExitTolerance, fence.Timeout, fence.ToleranceTimeout, fence.ExitDelay); err != nil {
+		return gen.Fence{}, nil, err
+	}
+	geographic := fence.Crs == nil || *fence.Crs == "" || *fence.Crs == "EPSG:4326"
+	if p, e := fence.Region.AsPoint(); e == nil && p.Type == "Point" {
+		if err := validatePoint(p, geographic); err != nil {
+			return gen.Fence{}, nil, err
+		}
+	} else {
+		polygon, e := fence.Region.AsPolygon()
+		if e != nil {
+			return gen.Fence{}, nil, badRequest("invalid fence region")
+		}
+		if err := validatePolygon(polygon, geographic); err != nil {
+			return gen.Fence{}, nil, err
+		}
+	}
 	return fence, payload, nil
 }
 
@@ -2837,12 +2750,21 @@ func normalizeProvider(body gen.LocationProviderWrite, forcedID string) (gen.Loc
 	if strings.TrimSpace(body.Id) == "" || strings.TrimSpace(body.Type) == "" {
 		return gen.LocationProvider{}, nil, badRequest("provider id and type are required")
 	}
+	if !validTechnology(body.Type) {
+		return gen.LocationProvider{}, nil, badRequest("unsupported provider technology")
+	}
+	if err := validateExitSettings(body.ExitTolerance, body.FenceTimeout, body.ToleranceTimeout, body.ExitDelay); err != nil {
+		return gen.LocationProvider{}, nil, err
+	}
 	provider := gen.LocationProvider(body)
 	payload, err := json.Marshal(provider)
 	return provider, payload, err
 }
 
 func normalizeTrackable(body gen.TrackableWrite, forcedID uuid.UUID) (gen.Trackable, []byte, error) {
+	if _, err := locating.Compile(body.LocatingRules); err != nil {
+		return gen.Trackable{}, nil, badRequest(err.Error())
+	}
 	id := forcedID
 	if id == uuid.Nil {
 		if body.Id != nil {
@@ -2851,8 +2773,22 @@ func normalizeTrackable(body gen.TrackableWrite, forcedID uuid.UUID) (gen.Tracka
 			id = ids.NewUUID()
 		}
 	}
-	if strings.TrimSpace(string(body.Type)) == "" {
-		return gen.Trackable{}, nil, badRequest("trackable type is required")
+	if body.Type != gen.TrackableWriteTypeOmlox && body.Type != gen.TrackableWriteTypeVirtual {
+		return gen.Trackable{}, nil, badRequest("trackable type must be omlox or virtual")
+	}
+	if err := nonnegative("radius", body.Radius); err != nil {
+		return gen.Trackable{}, nil, err
+	}
+	if err := nonnegative("extrusion", body.Extrusion); err != nil {
+		return gen.Trackable{}, nil, err
+	}
+	if err := validateExitSettings(body.ExitTolerance, body.FenceTimeout, body.ToleranceTimeout, body.ExitDelay); err != nil {
+		return gen.Trackable{}, nil, err
+	}
+	if body.Geometry != nil {
+		if err := validatePolygon(*body.Geometry, false); err != nil {
+			return gen.Trackable{}, nil, err
+		}
 	}
 	trackable := gen.Trackable{
 		ExitDelay:         body.ExitDelay,
@@ -2877,12 +2813,20 @@ func validateLocation(location gen.Location) error {
 	if strings.TrimSpace(location.ProviderId) == "" || strings.TrimSpace(location.ProviderType) == "" || strings.TrimSpace(location.Source) == "" {
 		return badRequest("location entries require provider_id, provider_type, and source")
 	}
-	if location.Position.Type != "Point" {
-		return badRequest("location position must be a GeoJSON Point")
+	if !validTechnology(location.ProviderType) {
+		return badRequest("unsupported location provider_type")
 	}
-	_, err := point2D(location.Position)
-	if err != nil {
-		return badRequest("location position must include 2D or 3D coordinates")
+	if err := validatePoint(location.Position, locationCRS(location) == "EPSG:4326"); err != nil {
+		return err
+	}
+	if err := validateElevation(location.ElevationRef); err != nil {
+		return err
+	}
+	if err := nonnegative("accuracy", location.Accuracy); err != nil {
+		return err
+	}
+	if err := nonnegative("speed", location.Speed); err != nil {
+		return err
 	}
 	if err := validateLocationCRS(location.Crs); err != nil {
 		return err
@@ -2890,21 +2834,7 @@ func validateLocation(location gen.Location) error {
 	return nil
 }
 
-func validateLocationCRS(crs *string) error {
-	if crs == nil {
-		return nil
-	}
-	value := strings.TrimSpace(*crs)
-	switch value {
-	case "", "local":
-		return nil
-	default:
-		if strings.HasPrefix(value, "EPSG:") && len(value) > len("EPSG:") {
-			return nil
-		}
-		return badRequest("location crs must be local or an EPSG code")
-	}
-}
+func validateLocationCRS(crs *string) error { return validateSupportedCRS(crs) }
 
 func locationCRS(location gen.Location) string {
 	if location.Crs == nil {
@@ -2970,21 +2900,6 @@ func latestTrackableLocationKey(trackableID string) string {
 	return fmt.Sprintf("hub:trackable:%s:location", trackableID)
 }
 
-func latestLocationForProvider(locations []gen.Location, providerID string) (gen.Location, bool) {
-	var latest gen.Location
-	found := false
-	for _, location := range locations {
-		if location.ProviderId != providerID {
-			continue
-		}
-		if !found || locationTime(location).After(locationTime(latest)) {
-			latest = location
-			found = true
-		}
-	}
-	return latest, found
-}
-
 func locationAssociatedWithTrackable(location gen.Location, trackableID string) bool {
 	if location.Trackables == nil {
 		return false
@@ -2995,52 +2910,6 @@ func locationAssociatedWithTrackable(location gen.Location, trackableID string) 
 		}
 	}
 	return false
-}
-
-func (s *Service) deleteProviderState(ctx context.Context, providerID string) bool {
-	removed := false
-	for _, location := range s.processingState().ListLatestLocations() {
-		if location.ProviderId != providerID {
-			continue
-		}
-		removed = true
-		s.processingState().DeleteLatestLocation(latestLocationKey(location.ProviderId, location.Source))
-		for _, trackableID := range stringSliceValue(location.Trackables) {
-			s.processingState().DeleteTrackableLocation(latestTrackableLocationKey(trackableID))
-			s.processingState().DeleteMotion(trackableID)
-			for _, fenceID := range s.processingState().ListInsideFences(trackableID) {
-				s.processingState().ClearInsideFence(trackableID, fenceID)
-			}
-		}
-	}
-	return removed
-}
-
-func (s *Service) fencesForLocation(ctx context.Context, location gen.Location) ([]gen.Fence, error) {
-	fences, err := s.fenceCandidatesForLocation(ctx, location)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]gen.Fence, 0, len(fences))
-	for _, fence := range fences {
-		if !fenceContainsLocation(fence, location) {
-			continue
-		}
-		out = append(out, fence)
-	}
-	return out, nil
-}
-
-func fenceContainsLocation(fence gen.Fence, location gen.Location) bool {
-	if !fenceMatchesFloor(fence, location) {
-		return false
-	}
-	point, err := point2D(location.Position)
-	if err != nil {
-		return false
-	}
-	inside, err := fenceContainsPoint(fence, point)
-	return err == nil && inside
 }
 
 func proximityResolutionStateKey(providerType, providerID string) string {
@@ -3054,19 +2923,19 @@ func dedupLocationKey(location gen.Location) string {
 	hashString(hasher, location.Source)
 	hashOptionalString(hasher, location.Crs)
 	hashOptionalBool(hasher, location.Associated)
-	hashOptionalFloat32(hasher, location.Accuracy)
-	hashOptionalFloat32(hasher, location.Course)
+	hashOptionalFloat64(hasher, location.Accuracy)
+	hashOptionalFloat64(hasher, location.Course)
 	hashOptionalString(hasher, enumPtrString(location.ElevationRef))
-	hashOptionalFloat32(hasher, location.Floor)
-	hashOptionalFloat32(hasher, location.HeadingAccuracy)
-	hashOptionalFloat32(hasher, location.MagneticHeading)
+	hashOptionalFloat64(hasher, location.Floor)
+	hashOptionalFloat64(hasher, location.HeadingAccuracy)
+	hashOptionalFloat64(hasher, location.MagneticHeading)
 	hashPoint(hasher, location.Position)
 	hashExtensionProperties(hasher, location.Properties)
-	hashOptionalFloat32(hasher, location.Speed)
+	hashOptionalFloat64(hasher, location.Speed)
 	hashOptionalTime(hasher, location.TimestampGenerated)
 	hashOptionalTime(hasher, location.TimestampSent)
 	hashOptionalStringSlice(hasher, location.Trackables)
-	hashOptionalFloat32(hasher, location.TrueHeading)
+	hashOptionalFloat64(hasher, location.TrueHeading)
 	return dedupKey(hasher.Sum(nil))
 }
 
@@ -3102,10 +2971,10 @@ func hashOptionalBool(h hash.Hash, value *bool) {
 	}
 }
 
-func hashOptionalFloat32(h hash.Hash, value *float32) {
+func hashOptionalFloat64(h hash.Hash, value *float64) {
 	hashBool(h, value != nil)
 	if value != nil {
-		hashUint32(h, math.Float32bits(*value))
+		hashUint64(h, math.Float64bits(*value))
 	}
 }
 
@@ -3136,21 +3005,21 @@ func hashPoint(h hash.Hash, point gen.Point) {
 	}
 	coords2d, err := point.Coordinates.AsGeoJsonPosition2D()
 	if err == nil {
-		hashFloat32Slice(h, coords2d)
+		hashFloat64Slice(h, coords2d)
 		return
 	}
 	coords3d, err := point.Coordinates.AsGeoJsonPosition3D()
 	if err == nil {
-		hashFloat32Slice(h, coords3d)
+		hashFloat64Slice(h, coords3d)
 		return
 	}
 	hashBytes(h, nil)
 }
 
-func hashFloat32Slice(h hash.Hash, values []float32) {
+func hashFloat64Slice(h hash.Hash, values []float64) {
 	hashLength(h, len(values))
 	for _, value := range values {
-		hashUint32(h, math.Float32bits(value))
+		hashUint64(h, math.Float64bits(value))
 	}
 }
 
@@ -3330,12 +3199,19 @@ func fenceContainmentForPoint(fence gen.Fence, point [2]float64) (fenceContainme
 		return fenceContainment{}, errors.New("empty polygon")
 	}
 	inside := pointInRing(point, polygon.Coordinates[0])
-	if inside {
-		return fenceContainment{Inside: true}, nil
+	distance := math.Inf(1)
+	for i, ring := range polygon.Coordinates {
+		if i > 0 && pointInRing(point, ring) {
+			inside = false
+		}
+		d, err := pointToRingDistance(point, ring)
+		if err != nil {
+			return fenceContainment{}, err
+		}
+		distance = math.Min(distance, d)
 	}
-	distance, err := pointToRingDistance(point, polygon.Coordinates[0])
-	if err != nil {
-		return fenceContainment{}, err
+	if inside || distance <= 1e-8 {
+		return fenceContainment{Inside: true}, nil
 	}
 	return fenceContainment{OutsideDistance: distance}, nil
 }
@@ -3528,8 +3404,8 @@ func validateProximityResolutionPolicy(policy proximityResolutionPolicy) (proxim
 	if policy.EntryConfidenceMin < 0 {
 		return proximityResolutionPolicy{}, badRequest("proximity resolution entry_confidence_min must be >= 0")
 	}
-	if policy.ExitGraceDuration <= 0 {
-		return proximityResolutionPolicy{}, badRequest("proximity resolution exit_grace_duration must be > 0")
+	if policy.ExitGraceDuration < 0 {
+		return proximityResolutionPolicy{}, badRequest("proximity resolution exit_grace_duration must be >= 0")
 	}
 	if policy.BoundaryGrace < 0 {
 		return proximityResolutionPolicy{}, badRequest("proximity resolution boundary_grace_distance must be >= 0")
@@ -3609,16 +3485,6 @@ func isProximityZoneType(zoneType string) bool {
 	}
 }
 
-func findZoneByID(zones []gen.Zone, id string) *gen.Zone {
-	for _, zone := range zones {
-		if zone.Id.String() == id {
-			z := zone
-			return &z
-		}
-	}
-	return nil
-}
-
 func proximityConfidence(props *gen.ExtensionProperties) (float64, bool) {
 	if props == nil {
 		return 0, false
@@ -3682,4 +3548,19 @@ func mergeProximityResolutionProperties(props *gen.ExtensionProperties, resolved
 	out["resolution_policy_version"] = "v1"
 	out["sticky"] = sticky
 	return &out
+}
+
+func fenceGeoJSONProperties(fence gen.Fence, event gen.FenceEvent) map[string]any {
+	raw, _ := json.Marshal(fence)
+	props := map[string]any{}
+	_ = json.Unmarshal(raw, &props)
+	delete(props, "region")
+	// Keep the fence identity and attributes and add the event's entry/exit context.
+	for key, value := range fenceEventProperties(event) {
+		if key != "id" && key != "properties" {
+			props[key] = value
+		}
+	}
+	props["event_id"] = event.Id
+	return props
 }

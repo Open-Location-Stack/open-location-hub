@@ -8,8 +8,8 @@ be replayed into the hub for repeatable throughput and latency benchmarking.
 - File: `location_updates.ndjson`
 - Source: `connectors/opensky` Germany region preset
 - Capture date: `2026-04-08`
-- Capture duration: about 5 minutes
-- Raw location updates: `8,367`
+- Source timestamp span: about 14 minutes 56 seconds
+- Raw location updates: `8,368`
 - Unique assets: `687`
 
 The file is the raw NDJSON output from `scripts/log_locations.py`. It includes
@@ -27,14 +27,14 @@ The current stress profile replays this dataset with:
 
 Those settings expand the capture to:
 
-- Scheduled replay emissions: `1,581,177`
-- Synthetic interpolation points: `1,572,810`
-- Expansion factor over raw updates: about `189x`
+- Scheduled replay emissions: `1,590,133`
+- Synthetic interpolation points: `1,581,765`
+- Expansion factor over raw updates: about `190x`
 
 ## Example
 
 ```bash
-TOKEN=$(./local-hub/fetch_demo_token.sh | jq -r .access_token)
+TOKEN=$(./local-hub/fetch_demo_token.sh .env.example | jq -r .access_token)
 
 env \
   HUB_HTTP_URL=http://localhost:8080 \
@@ -47,3 +47,39 @@ env \
     --batch-window-ms 25 \
     --max-batch-size 256
 ```
+
+## Functional profile
+
+Start a disposable [local Kafka stack](../../../../local-hub/README.md) with
+the configuration relay and all four processors. Set
+`KAFKA_COLLISION_PROVIDER_IDS=opensky-demo` and
+`KAFKA_GATEWAY_COLLISION_TOPIC=location-hub.collision-transitions.v1` before
+starting the gateway. The synthetic OpenSky capture exercises contact logic.
+Qualify production UWB workloads separately with a dense site trace and a
+latency target.
+
+Point both commands at the same Hub with `HUB_HTTP_URL`, `HUB_WS_URL` and
+an administrator's `HUB_TOKEN` in the environment.
+
+```bash
+OPENSKY_AIRPORT_PRESET=germany uv run --project connectors/opensky \
+  python connectors/opensky/airport_fences.py
+uv run --project connectors/replay python connectors/replay/benchmark.py \
+  --require-airport-events --rates 0 --target-duration-seconds 45 \
+  --timeout-seconds 100 --observer-drain-seconds 5
+```
+
+For the accelerated workload, use `--rates 1 --target-duration-seconds 60
+--timeout-seconds 145` with the same gate. This workload schedules 159,740
+observations, including interpolation, and can reveal lag in downstream processors.
+
+Use fresh topics or capture starting offsets for each partition. Count
+observations and asset inputs with a `read_committed` consumer. Kafka
+transaction markers also occupy offsets. The capture has one trackable per
+observation. Check that the Ingress Location Processor catches up, then
+reconcile motion estimates and discrete fence and collision transitions
+against the observer. Location and motion counts at the WebSocket subscriber
+can be lower because the gateway coalesces position updates.
+
+For recovery checks, stop and restart a Geofence Processor with a pending
+exit. Confirm recovery emits one exit with the scheduled exit timestamp. Include an estimate that jumps beyond the fence's coverage.

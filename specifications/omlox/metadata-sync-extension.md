@@ -91,6 +91,12 @@ The topic intentionally carries only enough information to identify what
 changed. Consumers that need the full object must use the normal REST resources
 or a snapshot sync flow.
 
+For a workspace-bound subscription, a delete is delivered only when the Hub
+captured that workspace as the deleted row's owner in the same SQL statement.
+This applies to deletes issued by an operator as well. The public payload
+keeps its four fields. Cache reconciliation and deletes of unowned resources
+do not produce a trusted owner for workspace delivery.
+
 ## Federated Deployment Guidance
 
 For centrally controlled metadata:

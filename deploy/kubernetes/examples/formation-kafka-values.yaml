@@ -1,0 +1,8 @@
+broker:
+  replicas: 1
+  minInSyncReplicas: 1
+  storageType: ephemeral
+  ephemeralSizeLimit: 8Gi
+kafka:
+  logRetentionMs: 21600000
+  formationProjectorGroup: formation.hub-projector.v1

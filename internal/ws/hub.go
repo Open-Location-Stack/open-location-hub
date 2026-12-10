@@ -3,10 +3,12 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/formation-res/open-location-hub/internal/auth"
@@ -25,6 +27,7 @@ const (
 	errUnsubscribeFailed   = 10003
 	errUnauthorized        = 10004
 	errInvalidPayload      = 10005
+	errIngestUnavailable   = 10006
 	topicLocationUpdates   = "location_updates"
 	topicLocationGeoJSON   = "location_updates:geojson"
 	topicCollisionEvents   = "collision_events"
@@ -48,31 +51,31 @@ type wrapper struct {
 }
 
 type Hub struct {
-	logger            *zap.Logger
-	service           *hub.Service
-	bus               *hub.EventBus
-	authenticator     auth.Authenticator
-	registry          *auth.Registry
-	authCfg           config.AuthConfig
-	writeTimeout      time.Duration
-	outboundBuffer    int
-	collisionsEnabled bool
-	readTimeout       time.Duration
-	pingInterval      time.Duration
-	upgrader          websocket.Upgrader
-	stats             *hub.RuntimeStats
-	mu                sync.RWMutex
-	connections       map[*connection]struct{}
+	nextSubscriptionID atomic.Uint64
+	logger             *zap.Logger
+	service            *hub.Service
+	bus                *hub.EventBus
+	authenticator      auth.Authenticator
+	registry           *auth.Registry
+	authCfg            config.AuthConfig
+	writeTimeout       time.Duration
+	outboundBuffer     int
+	collisionsEnabled  bool
+	readTimeout        time.Duration
+	pingInterval       time.Duration
+	upgrader           websocket.Upgrader
+	stats              *hub.RuntimeStats
+	mu                 sync.RWMutex
+	connections        map[*connection]struct{}
 }
 
 type connection struct {
 	hub      *Hub
 	conn     *websocket.Conn
-	send     chan []byte
+	send     chan outboundFrame
 	sendMu   sync.Mutex
-	pending  map[string][]byte
+	pending  map[string]outboundFrame
 	mu       sync.RWMutex
-	nextID   int
 	subs     map[int]subscription
 	closed   bool
 	closeMux sync.Mutex
@@ -80,9 +83,19 @@ type connection struct {
 }
 
 type subscription struct {
-	id     int
-	topic  string
-	filter any
+	id        int
+	topic     string
+	filter    any
+	workspace *workspaceSubscription
+}
+
+type outboundFrame struct {
+	payload   []byte
+	expiresAt time.Time
+}
+
+func (frame outboundFrame) expired(now time.Time) bool {
+	return !frame.expiresAt.IsZero() && !now.Before(frame.expiresAt)
 }
 
 type locationFilter struct {
@@ -91,7 +104,7 @@ type locationFilter struct {
 	Source       string
 	CRS          string
 	ZoneID       string
-	Floor        *float32
+	Floor        *float64
 	AccuracyLTE  *float64
 }
 
@@ -109,7 +122,7 @@ type motionFilter struct {
 	ProviderID  string
 	CRS         string
 	ZoneID      string
-	Floor       *float32
+	Floor       *float64
 	AccuracyLTE *float64
 }
 
@@ -119,7 +132,7 @@ type collisionFilter struct {
 	CollisionType string
 	CRS           string
 	ZoneID        string
-	Floor         *float32
+	Floor         *float64
 }
 
 type metadataFilter struct {
@@ -161,8 +174,8 @@ func New(logger *zap.Logger, service *hub.Service, bus *hub.EventBus, authentica
 		connections: map[*connection]struct{}{},
 	}
 	if bus != nil {
-		ch, _ := bus.Subscribe(subscriberBuffer)
-		go h.consume(ch)
+		channels, _ := bus.SubscribeSharded(hub.EventSubscriberWebSocket, subscriberBuffer, 2, websocketEventShard)
+		go h.consume(channels[0], channels[1])
 	}
 	return h
 }
@@ -188,10 +201,9 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request) {
 	c := &connection{
 		hub:     h,
 		conn:    conn,
-		send:    make(chan []byte, h.outboundBuffer),
-		pending: map[string][]byte{},
+		send:    make(chan outboundFrame, h.outboundBuffer+max(1, h.outboundBuffer/4)),
+		pending: map[string]outboundFrame{},
 		subs:    map[int]subscription{},
-		nextID:  1,
 		done:    make(chan struct{}),
 	}
 	c.configureSocket()
@@ -202,52 +214,60 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Unlock()
 
+	stop := context.AfterFunc(r.Context(), c.close)
+	defer stop()
 	go c.writeLoop()
 	c.readLoop()
 }
 
-func (h *Hub) consume(ch <-chan hub.Event) {
+func websocketEventShard(event hub.Event) int {
+	if event.Kind == hub.EventLocation || event.Kind == hub.EventTrackableMotion {
+		return 0
+	}
+	return 1
+}
+
+func (h *Hub) consume(positions, discrete <-chan hub.Event) {
 	batch := make([]hub.Event, 0, eventDispatchBatchSize)
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
-	timerActive := false
+	defer timer.Stop()
 	flush := func() {
 		if len(batch) == 0 {
 			return
 		}
-		out := append([]hub.Event(nil), batch...)
+		h.broadcastBatch(batch)
+		clear(batch)
 		batch = batch[:0]
-		h.broadcastBatch(out)
 	}
-	for {
+	for positions != nil || discrete != nil {
+		var event hub.Event
+		var ok bool
 		select {
-		case event, ok := <-ch:
+		case event, ok = <-positions:
 			if !ok {
-				flush()
-				return
+				positions = nil
+				continue
 			}
-			batch = append(batch, event)
-			if len(batch) == 1 && !timerActive {
-				timer.Reset(eventDispatchFlushWait)
-				timerActive = true
-			}
-			if len(batch) >= eventDispatchBatchSize {
-				if timerActive {
-					if !timer.Stop() {
-						select {
-						case <-timer.C:
-						default:
-						}
-					}
-					timerActive = false
-				}
-				flush()
+		case event, ok = <-discrete:
+			if !ok {
+				discrete = nil
+				continue
 			}
 		case <-timer.C:
-			timerActive = false
+			flush()
+			continue
+		}
+		batch = append(batch, event)
+		if len(batch) == 1 {
+			timer.Reset(eventDispatchFlushWait)
+		}
+		if len(batch) >= eventDispatchBatchSize {
+			timer.Stop()
 			flush()
 		}
 	}
+	flush()
 }
 
 func (h *Hub) broadcastBatch(events []hub.Event) {
@@ -260,8 +280,19 @@ func (h *Hub) broadcastBatch(events []hub.Event) {
 		conns = append(conns, conn)
 	}
 	h.mu.RUnlock()
+	var projections *projectionCache
+	var checks *workspaceChecks
+	if h.service != nil {
+		projections = newProjectionCache(h.service, h.service.UsesDurableIngress())
+		if h.authCfg.ScopeBindingsFile != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), workspaceLookupBudget)
+			defer cancel()
+			checks = newWorkspaceChecks(ctx, h.service)
+			projections.workspaceContext = ctx
+		}
+	}
 	for _, conn := range conns {
-		conn.deliverBatch(events)
+		conn.deliverBatch(events, projections, checks)
 	}
 }
 
@@ -301,14 +332,18 @@ func (c *connection) writeLoop() {
 		select {
 		case <-c.done:
 			return
-		case payload, ok := <-c.send:
+		case frame, ok := <-c.send:
 			if !ok {
 				return
 			}
 			if c.hub.stats != nil {
 				c.hub.stats.AddWebSocketOutboundDepth(-1)
 			}
-			if err := c.writeFrame(websocket.TextMessage, payload); err != nil {
+			if frame.expired(time.Now()) {
+				c.flushPending()
+				continue
+			}
+			if err := c.writeFrame(websocket.TextMessage, frame); err != nil {
 				if !isExpectedClose(err) && !isNetClosed(err) {
 					c.hub.logger.Debug("websocket write loop ended", zap.Error(err))
 				}
@@ -317,8 +352,9 @@ func (c *connection) writeLoop() {
 			}
 			c.flushPending()
 		case <-ticker.C:
+			c.pruneExpiredSubscriptions(time.Now())
 			c.flushPending()
-			if err := c.writeFrame(websocket.PingMessage, nil); err != nil {
+			if err := c.writeFrame(websocket.PingMessage, outboundFrame{}); err != nil {
 				if !isExpectedClose(err) && !isNetClosed(err) {
 					c.hub.logger.Debug("websocket ping failed", zap.Error(err))
 				}
@@ -357,7 +393,8 @@ func (c *connection) handleSubscribe(msg wrapper) {
 		c.sendError(errSubscribeFailed, "collision_events is disabled by configuration")
 		return
 	}
-	if _, err := c.authenticate(msg.Params, true, msg.Topic); err != nil {
+	principal, err := c.authenticate(msg.Params, true, msg.Topic)
+	if err != nil {
 		c.sendError(errUnauthorized, err.Error())
 		return
 	}
@@ -366,10 +403,36 @@ func (c *connection) handleSubscribe(msg wrapper) {
 		c.sendError(errInvalidPayload, err.Error())
 		return
 	}
+	workspace, err := bindSubscription(principal)
+	if err != nil {
+		c.sendError(errUnauthorized, err.Error())
+		return
+	}
+	ctx := context.Background()
+	if workspace != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, minTime(workspace.expiresAt, time.Now().Add(c.hub.writeTimeout)))
+		defer cancel()
+		if c.hub.service == nil || !newWorkspaceChecks(ctx, c.hub.service).allowsFilter(workspace, filter, msg.Params) {
+			c.sendError(errUnauthorized, "subscription filter is outside the caller's scope")
+			return
+		}
+		ctx = workspace.context(ctx)
+	}
+	if c.hub.service != nil {
+		crs, zoneID := projectionParams(filter)
+		if err := c.hub.service.ValidateProjection(ctx, crs, zoneID); err != nil {
+			c.sendError(errSubscribeFailed, err.Error())
+			return
+		}
+	}
+	if workspace != nil && !time.Now().Before(workspace.expiresAt) {
+		c.sendError(errUnauthorized, "subscription token has expired")
+		return
+	}
 	c.mu.Lock()
-	id := c.nextID
-	c.nextID++
-	c.subs[id] = subscription{id: id, topic: msg.Topic, filter: filter}
+	id := int(c.hub.nextSubscriptionID.Add(1))
+	c.subs[id] = subscription{id: id, topic: msg.Topic, filter: filter, workspace: workspace}
 	c.mu.Unlock()
 	c.sendWrapper(wrapper{Event: "subscribed", Topic: msg.Topic, SubscriptionID: &id})
 }
@@ -415,7 +478,8 @@ func (c *connection) handleMessage(msg wrapper) {
 			return
 		}
 		if err := c.hub.service.ProcessLocations(ctx, body); err != nil {
-			c.sendError(errInvalidPayload, err.Error())
+			c.sendPublicationError(err)
+			return
 		}
 	case topicProximityUpdates:
 		var body []gen.Proximity
@@ -424,11 +488,31 @@ func (c *connection) handleMessage(msg wrapper) {
 			return
 		}
 		if err := c.hub.service.ProcessProximities(ctx, body); err != nil {
-			c.sendError(errInvalidPayload, err.Error())
+			c.sendPublicationError(err)
+			return
 		}
 	default:
 		c.sendError(errInvalidPayload, "topic does not accept client publication")
+		return
 	}
+	if requestID, ok := msg.Params["request_id"].(string); ok && requestID != "" && c.hub.service.UsesDurableIngress() {
+		c.sendWrapper(wrapper{Event: "accepted", Topic: msg.Topic, Params: map[string]any{"request_id": requestID}})
+	}
+}
+
+func (c *connection) sendPublicationError(err error) {
+	var failure *hub.HTTPError
+	if errors.As(err, &failure) {
+		switch {
+		case failure.Status == http.StatusServiceUnavailable:
+			c.sendError(errIngestUnavailable, err.Error())
+			return
+		case failure.Status == http.StatusForbidden && failure.Type == "authorization_failed":
+			c.sendError(errUnauthorized, err.Error())
+			return
+		}
+	}
+	c.sendError(errInvalidPayload, err.Error())
 }
 
 func (c *connection) authenticate(params map[string]any, subscribe bool, topic string) (*auth.Principal, error) {
@@ -457,7 +541,17 @@ func (c *connection) authenticate(params map[string]any, subscribe bool, topic s
 	return principal, nil
 }
 
-func (c *connection) deliverBatch(events []hub.Event) {
+func (c *connection) pruneExpiredSubscriptions(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, sub := range c.subs {
+		if sub.workspace != nil && !now.Before(sub.workspace.expiresAt) {
+			delete(c.subs, id)
+		}
+	}
+}
+
+func (c *connection) deliverBatch(events []hub.Event, projections *projectionCache, checks *workspaceChecks) {
 	start := time.Now()
 	c.mu.RLock()
 	subs := make([]subscription, 0, len(c.subs))
@@ -466,18 +560,31 @@ func (c *connection) deliverBatch(events []hub.Event) {
 	}
 	c.mu.RUnlock()
 	for _, sub := range subs {
-		payload, ok := payloadBatchForSubscription(sub, events)
+		visible := events
+		var expiresAt time.Time
+		if sub.workspace != nil {
+			expiresAt = sub.workspace.expiresAt
+			if checks == nil || !time.Now().Before(expiresAt) {
+				continue
+			}
+			visible = checks.visibleEvents(sub.workspace, events)
+		}
+		payload, ok := payloadBatchForSubscription(sub, visible, projections)
 		if !ok {
 			continue
 		}
-		c.sendWrapper(wrapper{Event: "message", Topic: sub.topic, SubscriptionID: &sub.id, Payload: payload})
+		c.queueWrapper(wrapper{Event: "message", Topic: sub.topic, SubscriptionID: &sub.id, Payload: payload}, expiresAt)
 		c.hub.telemetry().RecordWebSocketDispatch(context.Background(), sub.topic, "sent", time.Since(start))
 	}
 }
 
 func (c *connection) sendWrapper(msg wrapper) {
+	c.queueWrapper(msg, time.Time{})
+}
+
+func (c *connection) queueWrapper(msg wrapper, expiresAt time.Time) {
 	start := time.Now()
-	raw, err := json.Marshal(msg)
+	raw, err := marshalOutboundWrapper(msg)
 	if err != nil {
 		return
 	}
@@ -487,16 +594,32 @@ func (c *connection) sendWrapper(msg wrapper) {
 	if closed {
 		return
 	}
+	frame := outboundFrame{payload: raw, expiresAt: expiresAt}
+	if frame.expired(time.Now()) {
+		return
+	}
+	key, coalescible := coalescibleWrapperKey(msg)
+	if coalescible {
+		c.sendMu.Lock()
+		defer c.sendMu.Unlock()
+		_, pending := c.pending[key]
+		if len(c.send) >= c.hub.outboundBuffer || pending {
+			c.pending[key] = frame
+			c.hub.telemetry().RecordWebSocketDispatch(context.Background(), msg.Topic, "coalesced", time.Since(start))
+			return
+		}
+	}
 	select {
 	case <-c.done:
 		return
-	case c.send <- raw:
+	case c.send <- frame:
 		if c.hub.stats != nil {
 			c.hub.stats.AddWebSocketOutboundDepth(1)
 		}
 		c.hub.telemetry().RecordWebSocketDispatch(context.Background(), msg.Topic, "queued", time.Since(start))
 	default:
-		if c.storePending(msg, raw) {
+		if coalescible {
+			c.pending[key] = frame
 			c.hub.telemetry().RecordWebSocketDispatch(context.Background(), msg.Topic, "coalesced", time.Since(start))
 			return
 		}
@@ -508,29 +631,45 @@ func (c *connection) sendWrapper(msg wrapper) {
 	}
 }
 
-func (c *connection) sendError(code int, description string) {
-	c.sendWrapper(wrapper{Event: "error", Code: &code, Description: &description})
+func marshalOutboundWrapper(msg wrapper) ([]byte, error) {
+	if msg.Event != "message" || len(msg.Payload) == 0 {
+		return json.Marshal(msg)
+	}
+	// Delivery batches consist of JSON items already encoded by the hub.
+	payload := msg.Payload
+	msg.Payload = nil
+	header, err := json.Marshal(msg)
+	if err != nil {
+		return nil, err
+	}
+	const payloadField = `,"payload":`
+	raw := make([]byte, 0, len(header)+len(payloadField)+len(payload))
+	raw = append(raw, header[:len(header)-1]...)
+	raw = append(raw, payloadField...)
+	raw = append(raw, payload...)
+	return append(raw, '}'), nil
 }
 
-func (c *connection) storePending(msg wrapper, raw []byte) bool {
-	key, ok := coalescibleWrapperKey(msg)
-	if !ok {
-		return false
-	}
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
-	c.pending[key] = raw
-	return true
+func (c *connection) sendError(code int, description string) {
+	c.sendWrapper(wrapper{Event: "error", Code: &code, Description: &description})
 }
 
 func (c *connection) flushPending() {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	for key, raw := range c.pending {
+	now := time.Now()
+	for key, frame := range c.pending {
+		if frame.expired(now) {
+			delete(c.pending, key)
+			continue
+		}
+		if len(c.send) >= c.hub.outboundBuffer {
+			return
+		}
 		select {
 		case <-c.done:
 			return
-		case c.send <- raw:
+		case c.send <- frame:
 			if c.hub.stats != nil {
 				c.hub.stats.AddWebSocketOutboundDepth(1)
 			}
@@ -581,7 +720,11 @@ func parseFilter(topic string, params map[string]any) (any, error) {
 	}
 }
 
-func payloadBatchForSubscription(sub subscription, events []hub.Event) (json.RawMessage, bool) {
+func payloadBatchForSubscription(sub subscription, events []hub.Event, projections *projectionCache) (json.RawMessage, bool) {
+	if projections != nil {
+		sub, events = projectSubscription(sub, events, projections)
+	}
+
 	items := make([]json.RawMessage, 0, len(events))
 	switch sub.topic {
 	case topicLocationUpdates:
@@ -710,7 +853,7 @@ func parseLocationFilter(params map[string]any) locationFilter {
 		CRS:          stringParam(params, "crs"),
 		ZoneID:       stringParam(params, "zone_id"),
 	}
-	filter.Floor = float32Param(params, "floor")
+	filter.Floor = float64Param(params, "floor")
 	filter.AccuracyLTE = float64Param(params, "accuracy")
 	return filter
 }
@@ -733,7 +876,7 @@ func parseMotionFilter(params map[string]any) motionFilter {
 		CRS:        stringParam(params, "crs"),
 		ZoneID:     stringParam(params, "zone_id"),
 	}
-	filter.Floor = float32Param(params, "floor")
+	filter.Floor = float64Param(params, "floor")
 	filter.AccuracyLTE = float64Param(params, "accuracy")
 	return filter
 }
@@ -746,7 +889,7 @@ func parseCollisionFilter(params map[string]any) collisionFilter {
 		CRS:           stringParam(params, "crs"),
 		ZoneID:        stringParam(params, "zone_id"),
 	}
-	filter.Floor = float32Param(params, "floor")
+	filter.Floor = float64Param(params, "floor")
 	return filter
 }
 
@@ -764,19 +907,6 @@ func stringParam(params map[string]any, key string) string {
 	}
 	value, _ := params[key].(string)
 	return strings.TrimSpace(value)
-}
-
-func float32Param(params map[string]any, key string) *float32 {
-	if params == nil {
-		return nil
-	}
-	switch v := params[key].(type) {
-	case float64:
-		out := float32(v)
-		return &out
-	default:
-		return nil
-	}
 }
 
 func float64Param(params map[string]any, key string) *float64 {
@@ -808,6 +938,9 @@ func matchLocation(filter locationFilter, location gen.Location) bool {
 	if filter.ZoneID != "" && filter.ZoneID != location.Source {
 		return false
 	}
+	if filter.Floor != nil && (location.Floor == nil || *filter.Floor != *location.Floor) {
+		return false
+	}
 	if filter.AccuracyLTE != nil && (location.Accuracy == nil || float64(*location.Accuracy) > *filter.AccuracyLTE) {
 		return false
 	}
@@ -815,6 +948,13 @@ func matchLocation(filter locationFilter, location gen.Location) bool {
 }
 
 func matchFence(filter fenceFilter, event gen.FenceEvent) bool {
+	objectType := "location_provider"
+	if event.TrackableId != nil {
+		objectType = "trackable"
+	}
+	if filter.ObjectType != "" && filter.ObjectType != objectType {
+		return false
+	}
 	if filter.FenceID != "" && filter.FenceID != event.FenceId.String() {
 		return false
 	}
@@ -846,6 +986,9 @@ func matchMotion(filter motionFilter, motion gen.TrackableMotion) bool {
 	if filter.ZoneID != "" && filter.ZoneID != motion.Location.Source {
 		return false
 	}
+	if filter.Floor != nil && (motion.Location.Floor == nil || *filter.Floor != *motion.Location.Floor) {
+		return false
+	}
 	if filter.AccuracyLTE != nil && (motion.Location.Accuracy == nil || float64(*motion.Location.Accuracy) > *filter.AccuracyLTE) {
 		return false
 	}
@@ -853,6 +996,13 @@ func matchMotion(filter motionFilter, motion gen.TrackableMotion) bool {
 }
 
 func matchCollision(filter collisionFilter, event gen.CollisionEvent) bool {
+	if filter.Floor != nil {
+		for _, c := range event.Collisions {
+			if c.Floor == nil || *c.Floor != *filter.Floor {
+				return false
+			}
+		}
+	}
 	if filter.CollisionType != "" && filter.CollisionType != string(event.CollisionType) {
 		return false
 	}
@@ -906,9 +1056,20 @@ func (c *connection) configureSocket() {
 	})
 }
 
-func (c *connection) writeFrame(messageType int, payload []byte) error {
-	_ = c.conn.SetWriteDeadline(time.Now().Add(c.hub.writeTimeout))
-	return c.conn.WriteMessage(messageType, payload)
+func (c *connection) writeFrame(messageType int, frame outboundFrame) error {
+	deadline := time.Now().Add(c.hub.writeTimeout)
+	if !frame.expiresAt.IsZero() {
+		deadline = minTime(deadline, frame.expiresAt)
+	}
+	_ = c.conn.SetWriteDeadline(deadline)
+	return c.conn.WriteMessage(messageType, frame.payload)
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 func isExpectedClose(err error) bool {

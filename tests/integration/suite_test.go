@@ -107,6 +107,12 @@ func shutdownIntegrationSuite() error {
 }
 
 func startIntegrationSuite() (*integrationSuite, error) {
+	return startIntegrationSuiteWithPermissions(filepath.Join(repoRoot(), "config/auth/permissions.yaml"), "", nil)
+}
+
+func startIntegrationSuiteWithPermissions(permissionsPath, explicitTrackableProviders string,
+	prepareHub func(*integrationSuite, *testcontainers.ContainerRequest) error,
+) (_ *integrationSuite, err error) {
 	ctx := context.Background()
 
 	network, err := tcnetwork.New(ctx)
@@ -173,7 +179,7 @@ func startIntegrationSuite() (*integrationSuite, error) {
 	}
 
 	sinkReq := testcontainers.ContainerRequest{
-		Image:        "python:3.14.6-alpine3.24",
+		Image:        "python:3.14.7-alpine3.24",
 		ExposedPorts: []string{"8080/tcp"},
 		Networks:     []string{network.Name},
 		NetworkAliases: map[string][]string{
@@ -212,7 +218,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()`},
 			network.Name: {"hub"},
 		},
 		Files: []testcontainers.ContainerFile{{
-			HostFilePath:      filepath.Join(repoRoot(), "config/auth/permissions.yaml"),
+			HostFilePath:      permissionsPath,
 			ContainerFilePath: "/app/config/auth/permissions.yaml",
 			FileMode:          0o644,
 		}},
@@ -228,6 +234,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()`},
 			"AUTH_PERMISSIONS_FILE":               "/app/config/auth/permissions.yaml",
 			"AUTH_ROLES_CLAIM":                    "email",
 			"AUTH_OWNED_RESOURCES_CLAIM":          "owned_resources",
+			"HUB_EXPLICIT_TRACKABLE_PROVIDERS":    explicitTrackableProviders,
 			"AUTH_OIDC_REFRESH_TTL":               "10m",
 			"AUTH_HTTP_TIMEOUT":                   "5s",
 			"AUTH_CLOCK_SKEW":                     "30s",
@@ -247,9 +254,17 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()`},
 			"OTEL_SERVICE_NAME":           "open-location-hub-integration",
 			"OTEL_DEPLOYMENT_ENVIRONMENT": "integration-test",
 		},
-		WaitingFor: wait.ForHTTP("/healthz").
+		WaitingFor: wait.ForHTTP("/readyz").
 			WithPort("8080/tcp").
 			WithStartupTimeout(90 * time.Second),
+	}
+	if prepareHub != nil {
+		if err = suite.fetchDexTokens(); err != nil {
+			return nil, err
+		}
+		if err = prepareHub(suite, &appReq); err != nil {
+			return nil, fmt.Errorf("prepare integration Hub fixture: %w", err)
+		}
 	}
 	imageRef, imageErr := sharedHubImageFromRepoRoot()
 	if imageErr != nil {
@@ -269,20 +284,31 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()`},
 	if err != nil {
 		return nil, err
 	}
-	suite.adminToken, err = fetchDexIDTokenNoTest(ctx, suite.dex, "admin@example.com", "testpass123")
-	if err != nil {
-		return nil, err
-	}
-	suite.readerToken, err = fetchDexIDTokenNoTest(ctx, suite.dex, "reader@example.com", "testpass123")
-	if err != nil {
-		return nil, err
-	}
-	suite.ownerToken, err = fetchDexIDTokenNoTest(ctx, suite.dex, "owner@example.com", "testpass123")
-	if err != nil {
-		return nil, err
+	if prepareHub == nil {
+		if err = suite.fetchDexTokens(); err != nil {
+			return nil, err
+		}
 	}
 
 	return suite, nil
+}
+
+func (suite *integrationSuite) fetchDexTokens() error {
+	for _, identity := range []struct {
+		email  string
+		output *string
+	}{
+		{"admin@example.com", &suite.adminToken},
+		{"reader@example.com", &suite.readerToken},
+		{"owner@example.com", &suite.ownerToken},
+	} {
+		token, err := fetchDexIDTokenNoTest(suite.ctx, suite.dex, identity.email, "testpass123")
+		if err != nil {
+			return fmt.Errorf("fetch Dex token for %s: %w", identity.email, err)
+		}
+		*identity.output = token
+	}
+	return nil
 }
 
 func shutdownPartialSuite(suite *integrationSuite) error {
@@ -337,8 +363,13 @@ func runSuiteMigrations(ctx context.Context, pg testcontainers.Container) error 
 	if err := ensurePostgresDatabaseNoTest(ctx, pg, "openrtls"); err != nil {
 		return err
 	}
-	for _, name := range []string{"00001_initial.sql", "00002_hub_metadata.sql"} {
-		content, err := os.ReadFile(filepath.Join(repoRoot(), "migrations", name))
+	migrations, err := filepath.Glob(filepath.Join(repoRoot(), "migrations", "[0-9]*.sql"))
+	if err != nil || len(migrations) == 0 {
+		return fmt.Errorf("no integration migrations found: %v", err)
+	}
+	for _, file := range migrations {
+		name := filepath.Base(file)
+		content, err := os.ReadFile(file)
 		if err != nil {
 			return fmt.Errorf("read migration %s failed: %w", name, err)
 		}

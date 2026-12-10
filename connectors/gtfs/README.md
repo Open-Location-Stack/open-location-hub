@@ -22,11 +22,10 @@ The checked-in defaults target the live Grand Dole network:
   `/omlox/json/location_updates/pub/{provider_id}`
 - `station_polygons.py`: creates one station `Zone` and one station `Fence` per
   station in the hub
-- `scripts/log_locations.py`: subscribes to `location_updates` and writes NDJSON
-- `scripts/log_fence_events.py`: subscribes to `fence_events` and writes NDJSON
-- `scripts/log_collision_events.py`: subscribes to `collision_events` and writes NDJSON
-- `scripts/check_geofence_alignment.py`: compares logged locations against the
-  current station fences
+- [`scripts/log_locations.py`](../../scripts/log_locations.py) records live locations as NDJSON
+- [`scripts/log_fence_events.py`](../../scripts/log_fence_events.py) records fence entries and exits
+- [`scripts/log_collision_events.py`](../../scripts/log_collision_events.py) records collision transitions
+- [`scripts/check_fence_alignment.py`](../../scripts/check_fence_alignment.py) compares logged locations with station fences
 - `hub_client.py`: shared REST, WebSocket, and MQTT helper code
 - `gtfs_support.py`: GTFS parsing, GTFS-RT decoding, and station polygon
   generation helpers
@@ -36,19 +35,12 @@ The checked-in defaults target the live Grand Dole network:
 
 ## Shared Local Hub
 
-This demo uses the shared local runtime in
-[`local-hub/`](../../local-hub).
-
-Start it with:
-
-```bash
-local-hub/start_demo.sh
-```
+Start the gateway and processors using the [local Kafka setup](../../local-hub/README.md).
 
 Fetch an admin token with:
 
 ```bash
-local-hub/fetch_demo_token.sh
+local-hub/fetch_demo_token.sh .env.example
 ```
 
 ## Required Inputs
@@ -80,11 +72,7 @@ Optional filters and tuning:
 
 ## Setup
 
-1. Start the self-contained local runtime:
-
-```bash
-local-hub/start_demo.sh
-```
+1. Start the [local Kafka setup](../../local-hub/README.md).
 
 2. Copy `.env.example` to `connectors/gtfs/.env.local` and fill in the required
    variables:
@@ -93,7 +81,7 @@ local-hub/start_demo.sh
 cp connectors/gtfs/.env.example connectors/gtfs/.env.local
 ```
 
-3. If the hub runs with auth enabled, fetch a token with `local-hub/fetch_demo_token.sh`
+3. If the hub runs with auth enabled, fetch a token with `local-hub/fetch_demo_token.sh .env.example`
    and set `HUB_TOKEN`.
 4. Sync the Python runtime with `uv`:
 
@@ -144,7 +132,7 @@ The WebSocket connector publishes OMLOX wrapper messages shaped like:
       "position": { "type": "Point", "coordinates": [2.35, 48.85] },
       "crs": "EPSG:4326",
       "provider_id": "grand-dole-gtfs-demo",
-      "provider_type": "gtfs-rt",
+      "provider_type": "gps",
       "source": "gtfs-stop:stop-area-12345"
     }
   ],
@@ -157,7 +145,7 @@ The WebSocket connector publishes OMLOX wrapper messages shaped like:
 Runtime mapping details:
 
 - `provider_id` stays stable for the connector instance
-- `provider_type` defaults to `gtfs-rt`
+- `provider_type` defaults to `gps` (OMLOX technology; feed identity remains in `properties.connector`)
 - `source` is derived from the GTFS stop when present and falls back to the
   vehicle or entity ID otherwise
 - vehicle IDs are mapped to deterministic trackable UUIDs and upserted through
@@ -171,9 +159,10 @@ JSON message bodies on:
 /omlox/json/location_updates/pub/{provider_id}
 ```
 
-That lets the hub process the same GTFS-derived locations through the MQTT
-ingest surface and then republish normalized output to the normal downstream
-MQTT and WebSocket topics.
+The WebSocket and MQTT connectors feed the same Kafka observation log.
+MQTT QoS 1 acknowledges broker receipt. To verify that the Hub accepted
+observations and processed them, check the ingestion metrics and subscribe
+to the Hub's output topics. See the [MQTT guide](../../docs/connectors-mqtt.md).
 
 ### Station zones and fences
 
@@ -206,10 +195,10 @@ Generation behavior:
 
 ## Tracking Arrivals And Departures
 
-After the bootstrap script creates station fences, normal hub fence processing
-can emit `fence_events` when vehicle trackables enter or leave those station
-polygons. Subscribe to `fence_events` or `fence_events:geojson` to observe
-arrival and departure behavior.
+After the bootstrap script creates station fences, the Geofence Processor
+evaluates vehicle motion and emits transitions when trackables enter or leave
+the station polygons. With gateway fence delivery enabled, subscribe to
+`fence_events` or `fence_events:geojson` to observe arrivals and departures.
 
 The shared root `scripts/` directory also includes a simple alignment checker:
 
@@ -225,5 +214,3 @@ uv run --project scripts python scripts/check_fence_alignment.py --env-file conn
   expose enough points for a hull
 - the connector currently polls GTFS-RT over HTTP; it does not yet support
   feed-specific authentication or incremental realtime cursors
-- the demo stack persists Postgres data but keeps Dex state in memory because
-  the repository fixture uses static local users and clients

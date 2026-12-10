@@ -1,141 +1,149 @@
-# Local Hub Starter Stack
+# Run Open Location Hub locally
 
-This directory is the easiest way to get Open Location Hub running on a laptop with
-a practical local observability setup. It is intended as the normal starting
-point for new users who want to bring up the hub locally, inspect telemetry,
-and then try one of the example connectors.
+Run these commands from the repository root with Docker Compose, `just` and
+the `goose` CLI installed. `just bootstrap` installs the repository's pinned
+Goose version. Start the gateway and its dependencies first, then start the
+processors.
 
-The stack starts:
+The gateway serves REST, WebSocket and MQTT. It commits observations to
+Kafka and reads committed results for live delivery. PostgreSQL holds the
+Hub's identity and configuration. Mosquitto provides local MQTT access
+and Dex issues development tokens.
 
-- the hub
-- Postgres with persistent bind-mounted data
-- Mosquitto for parity with the normal hub runtime
-- Dex for local OIDC tokens
-- SigNoz plus its ClickHouse and collector dependencies for telemetry inspection
-- a migration container that applies the repository migrations before the hub starts
+## Start the gateway
 
-Useful next stops after the stack is up:
-
-- [`docs/getting-started.md`](docs/getting-started.md) for the shortest path through local setup
-- [`docs/index.md`](docs/index.md) for the broader software docs
-- [`connectors/gtfs/README.md`](connectors/gtfs/README.md) for a transit-focused connector example
-- [`connectors/opensky/README.md`](connectors/opensky/README.md) for an aircraft-position example
-- [`connectors/replay/README.md`](connectors/replay/README.md) for replaying captured traffic back into the hub
-- [`connectors/uwb_sim/README.md`](connectors/uwb_sim/README.md) for a multi-floor UWB movement simulator with georeferenced floorplan assets
-
-## Development Scope
-
-- This setup is for local development, demos, and laptop experimentation.
-- Dex provides repeatable local OIDC tokens for that workflow. The included Dex fixture is not a production identity setup.
-- SigNoz is included because it is a modern observability stack that is easy to script and automate on top of ClickHouse, but the hub does not require SigNoz specifically.
-- The hub exports standard OTLP signals and can use other OpenTelemetry-compatible collectors and observability stacks.
-
-## Files
-
-- `demo-compose.yml`: local stack definition
-- `demo.env.example`: local environment template
-- `start_demo.sh`: starts the stack and creates a local env file on first run
-- `stop_demo.sh`: stops the stack without deleting persistent data
-- `fetch_demo_token.sh`: fetches a Dex access token for manual calls or connectors
-
-## Usage
-
-Start the local stack:
+Keep an existing `.env` when restarting this stack. The examples below use
+the local PostgreSQL connection and credentials from `.env.example`.
 
 ```bash
-just local-hub-up
+test -f .env || cp .env.example .env
+docker compose --env-file .env.example up -d --wait postgres
+POSTGRES_URL='postgres://postgres:postgres@localhost:5432/openrtls?sslmode=disable' just migrate-up
+
+export KAFKA_GATEWAY_FENCE_TOPIC=location-hub.fence-transitions.v1
+just compose-shadow-up
 ```
 
-The first run also clones the pinned SigNoz deploy repository revision declared
-in `demo.env` and starts that stack separately before starting the hub demo
-compose project. The launcher writes `docker-compose.hub-demo.yaml` beside
-the upstream Compose file inside the SigNoz checkout, so ClickHouse and
-collector bind mounts resolve to the files shipped with that revision.
-After SigNoz starts, the launcher bootstraps the local admin account and
-provisions the default Open Location Hub dashboards.
+Set `KAFKA_COLLISION_PROVIDER_IDS` to a comma-separated list of providers and
+`KAFKA_GATEWAY_COLLISION_TOPIC=location-hub.collision-transitions.v1` before
+starting the gateway if you want to test collision events. Use one configured
+tracking area. For local metrics, start with `just compose-shadow-monitoring-up`
+and use the [monitoring guide](../deploy/observability/README.md).
 
-Stop it:
+## Start processing
+
+Run these commands in the same shell after the gateway is healthy. The
+gateway creates its persisted Hub identity on first startup. The processors
+use that identity and the Compose-network address of PostgreSQL.
+
+| Process | Role |
+| --- | --- |
+| Configuration relay | Publishes committed PostgreSQL configuration revisions to Kafka |
+| Ingress Location Processor | Routes observations to the partition for each associated trackable |
+| Location Kalman Filter Processor | Selects inputs and produces motion estimates |
+| Geofence Processor | Uses motion and fence geometry to produce entries and exits |
+| Collision Processor, optional | Evaluates contacts for one tracking area |
 
 ```bash
-just local-hub-down
+curl -fsS --retry 20 --retry-connrefused http://localhost:8080/readyz
+
+hub_compose() {
+  docker compose --env-file .env.example -f docker-compose.yml \
+    -f deploy/kafka/compose.shadow.yaml "$@"
+}
+
+export HUB_ID="$(hub_compose exec -T postgres psql -U postgres -d openrtls \
+  -Atc 'SELECT hub_id FROM hub_metadata')"
+export HUB_CONFIG_READ_URL='postgres://postgres:postgres@postgres:5432/openrtls?sslmode=disable'
+
+hub_compose run -d --no-deps -e HUB_ID app config-relay
+hub_compose run -d --no-deps -e HUB_ID app ingress-location-processor
+hub_compose run -d --no-deps -e HUB_ID app location-kalman-filter-processor
+hub_compose run -d --no-deps -e HUB_ID app geofence-processor
 ```
 
-Fetch an admin token:
+If you configured collision providers, also run
+`hub_compose run -d --no-deps -e HUB_ID app collision-processor`. When using
+monitoring, add `-f deploy/observability/compose.hub.yaml` to `hub_compose`
+so the gateway and each processor export metrics to the same Collector.
+Use `hub_compose ps -a` to find the processor containers and stop them with
+`docker stop`. Run `hub_compose stop` to stop the services while keeping their
+containers and volumes for reuse.
+
+## Connect
+
+- API and health check at `http://localhost:8080`
+- WebSocket at `ws://localhost:8080/v2/ws/socket`
+- MQTT at `tcp://localhost:1883`
+- Dex uses the local accounts `admin@example.com`, `reader@example.com`
+  and `owner@example.com` with the fixture password `testpass123`.
+- Fetch an administrator token with
+  `local-hub/fetch_demo_token.sh .env.example`. The script returns JSON
+  containing `access_token`.
+- Use the [connector examples](../connectors/README.md) to feed the Hub,
+  or use the [Kafka event contract](../specifications/events/README.md)
+  to consume committed motion and transitions.
+- Check `/healthz` for liveness and `/readyz` for dependency readiness.
+  Use the [monitoring guide](../deploy/observability/README.md) for lag,
+  checkpoint recovery and delivery drops.
+- For load and recovery checks, use the
+  [airport functional profile](../connectors/replay/benchmarks/opensky-germany-2026-04-08/README.md#functional-profile).
+
+## Local FORMATION integration
+
+Use Docker Compose 2.24.4 or newer for the override syntax. Run
+`just bootstrap` once for the pinned migration tool. On a workstation with
+the local FormationMap k3d cluster on Colima, start the dedicated Hub stack
+and connect it to the cluster.
 
 ```bash
-just local-hub-token
+export DOCKER_CONTEXT=colima
+just formation-local up-k3d
+just formation-local ps
 ```
 
-Tail hub logs:
+Use `just formation-local up` for a standalone Compose run. The gateway is
+available on the host at `http://127.0.0.1:18081` and listens for WebSocket
+subscriptions at `ws://127.0.0.1:18081/v2/ws/socket`. The k3d profile adds
+`http://spatial-hub.formationmap.svc.cluster.local:8080` and Kafka bootstrap
+`spatial-kafka.formationmap.svc.cluster.local:9094` for cluster workloads.
+The k3d command updates both service endpoints when Compose recreates the
+containers. When the FormationMap local gateway includes the Hub route,
+use `https://hub.localhost.formationmap.com` on the workstation and
+`wss://hub.localhost.formationmap.com/v2/ws/socket` for
+subscriptions. Trust the local Caddy CA for those endpoints. Use local
+development credentials.
+
+This profile runs one private Kafka broker with a 512 MiB temporary filesystem
+and six-hour retention on event topics. Compose restarts the Hub gateway and
+processors unless stopped explicitly. The processors also reconnect internally
+after transient Kafka failures and resume from their committed offsets. Hub
+PostgreSQL uses a separate local volume. `just formation-local stop` discards
+Kafka data, offsets and checkpoints.
+Run the same startup command again to provision the broker and reconnect the
+local services. Current FORMATION API and Agent deployments need integration
+configuration and code to use those endpoints.
+
+Run `just formation-local outbox-topics` to provision the three FORMATION
+v1 output topics after starting the private broker. The command prints each
+topic ID for the API outbox configuration. Each topic has 16 partitions, one
+replica, and six-hour retention by default. `FORMATION_OUTBOX_RETENTION_MS`
+sets retention when provisioning a new broker. The command validates existing
+topics and leaves their settings in place. After broker replacement, reconcile
+the retained API outbox window before using the new topic IDs.
+
+Run the Alder Pump Works Hub fixture with `uv` and `jq` installed.
 
 ```bash
-just local-hub-logs
+HUB_TOKEN="$(just formation-local token | jq -er .access_token)" \
+  uv run --locked --project connectors/uwb_sim \
+  python connectors/uwb_sim/formation_factory_smoke.py
 ```
 
-Inspect recent overload-driven drops:
-
-```bash
-TOKEN="$(just -q local-hub-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
-curl -sS -H "Authorization: Bearer $TOKEN" http://localhost:8080/debug/runtime/drops | jq
-```
-
-The underlying scripts remain available when you want to call them directly:
-
-```bash
-local-hub/start_demo.sh
-local-hub/stop_demo.sh
-local-hub/fetch_demo_token.sh
-```
-
-The first run creates `local-hub/demo.env` from `demo.env.example`.
-
-Default local URLs:
-
-- hub REST: `http://localhost:8080`
-- hub WebSocket: `ws://localhost:8080/v2/ws/socket`
-- SigNoz UI: `http://localhost:8090`
-- OTLP gRPC: `localhost:4317`
-- OTLP HTTP: `localhost:4318`
-
-## Persistent State
-
-Postgres state is stored under:
-
-- `local-hub/state/postgres`
-
-SigNoz deploy checkout defaults to:
-
-- `local-hub/state/signoz`
-
-## Default Dex Users
-
-- `admin@example.com` / `testpass123`
-- `reader@example.com` / `testpass123`
-- `owner@example.com` / `testpass123`
-
-## Dependency upgrades
-
-The stack uses PostgreSQL 17.11, Mosquitto 2.1.2, Dex 2.45.1, and SigNoz
-0.117.1. SigNoz 0.143.0 no longer ships the deployment compose file expected by
-the launcher, so its upgrade requires a deployment-source migration and bootstrap
-validation. Existing `demo.env` files retain their `DEMO_SIGNOZ_REF` override; update
-it deliberately when upgrading an existing telemetry store. Back up persisted
-state before upgrading services. PostgreSQL remains on major 17; changing its
-major version requires a data migration rather than just changing the image tag.
-
-## Default SigNoz UI User
-
-- `admin@local.test` / `SignozAdmin123!`
-
-SigNoz authentication is local to SigNoz and is not connected to Dex. The demo start script bootstraps this fixed admin account through the SigNoz setup API on first run and reuses it on later starts.
-
-## Default SigNoz Dashboards
-
-The launcher creates or updates these dashboards on every start:
-
-- `Open Location Hub Throughput`
-- `Open Location Hub Latency`
-- `Open Location Hub Outcomes`
-
-This makes a fresh stack immediately useful for hub, replay, and OpenSky demo
-traffic without requiring manual dashboard setup in the UI.
+The fixture upserts two factories, three Hub floor frames, four UWB movers
+and two GPS trucks. It requests a Kafka commit acknowledgement on every
+location batch, observes WGS84 motion, checks exact fence entries and exits
+through a lift floor change, and moves a fence before replaying the tugs.
+The test edits Hub fixtures through its REST API. For the in-app Simulator,
+floor-plan editing, Agent sync, FORMATION projection and Insights, use the
+[Alder Pump Works acceptance checks](https://github.com/formation-res/tasks-and-issues/blob/main/tasks/open-location-hub-formation-integration/build-two-factory-tracking-demo.md).

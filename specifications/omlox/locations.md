@@ -27,7 +27,7 @@ Optional (selected):
 
 ## Ingestion endpoints
 
-- `POST /v2/providers/locations` (REST)
+- `PUT /v2/providers/locations` (REST)
 - WebSocket topic `location_updates` via `/v2/ws/socket`
 - MQTT optional: `/omlox/json/location_updates/pub/{provider_id}`
 
@@ -39,5 +39,15 @@ Optional (selected):
 - In MQTT extension, the hub publishes derived local and WGS84 variants when the necessary transformation is available.
 - Local georeferencing is derived from `Zone.ground_control_points`; named CRS conversion is delegated to the runtime projection engine.
 - If a requested derived variant cannot be produced safely, the hub suppresses that variant rather than publishing incorrect coordinates.
-- When optional Kalman normalization is enabled, the hub derives OMLOX-compatible `course` and `speed` values from the normalized track and publishes hub-specific derived metrics such as vertical speed only in `properties`.
-- Kalman-specific metadata must remain in `properties`; the hub does not add non-OMLOX top-level `Location` fields for this behavior.
+- The gateway stores the validated batch in Kafka before confirming acceptance. Provider location updates come from committed observations.
+- The Location Kalman Filter Processor emits separate trackable motion estimates. Continuing estimates can carry `course` and `speed` in the OMLOX location payload.
+
+
+Omitted `timestamp_generated` is set to hub UTC time. Omitted `floor` inherits
+from the source zone, or defaults to zero. Omitted `crs` means `local`, and omitted
+`elevation_ref` means `floor`. A workspace caller's local input must reference
+a zone UUID or exact `foreign_id` in the bound workspace. Unscoped input can use
+an exact zone UUID or an unowned zone's `foreign_id`. When both match, the UUID
+takes precedence. The Hub rejects an unresolved local source. An incomplete
+known zone permits native local delivery while geographic projection is unavailable.
+Supported named projections are WGS84, all northern/southern UTM zones, and UPS.

@@ -8,7 +8,7 @@ This repository ships a concrete MQTT connector example in
 [`connectors/gtfs/README.md`](../connectors/gtfs/README.md).
 The MQTT connector path is documented here against the hub's implemented OMLOX
 MQTT surface. Transport details live in
-[`specifications/omlox/mqtt.md`](specifications/omlox/mqtt.md).
+[`specifications/omlox/mqtt.md`](../specifications/omlox/mqtt.md).
 
 ## When To Choose MQTT
 
@@ -85,7 +85,7 @@ The correct topic depends on the payload type:
   you need validation or downstream processing
 
 Use
-[`specifications/omlox/mqtt.md`](specifications/omlox/mqtt.md)
+[`specifications/omlox/mqtt.md`](../specifications/omlox/mqtt.md)
 as the source of truth for topic families and payload expectations.
 
 ## Example Ingest Shape
@@ -127,13 +127,5 @@ useful example for shared project layout, env handling, and REST bootstrap.
 
 ## Local Run Path
 
-For local development, use the shared demo stack:
-
-```bash
-local-hub/start_demo.sh
-```
-
-That stack includes the hub, Postgres, Dex, and Mosquitto. See
-[`local-hub/README.md`](../local-hub/README.md)
-for the local runtime details and the token helper if your connector also uses
-REST against an auth-enabled hub.
+Follow the [local Kafka setup](../local-hub/README.md) to start the gateway and processors. Fetch a Dex token
+if your connector also uses authenticated REST.

@@ -14,8 +14,8 @@ Spec references:
 - Current repository status:
   - `GET /v2/ws/socket` is implemented
   - the hub accepts `message`, `subscribe`, and `unsubscribe` and emits `message`, `subscribed`, `unsubscribed`, and `error`
-  - MQTT and WebSocket now consume the same internal hub-event stream
-  - `collision_events` is implemented behind the runtime flag `COLLISIONS_ENABLED` and returns `10002` when the topic is requested while disabled
+  - the gateway consumes committed Kafka records and delivers them to MQTT and WebSocket subscribers
+  - `collision_events` requires `KAFKA_GATEWAY_COLLISION_TOPIC`. Subscribing without it returns `10002`
   - `metadata_changes` exists as a repository-specific extension topic and is documented separately in `metadata-sync-extension.md`
 
 ## Endpoint
@@ -48,7 +48,7 @@ Conditionally used fields:
 ### Wrapper fields
 
 - `event`: string
-  Allowed values: `message`, `subscribe`, `subscribed`, `unsubscribe`, `unsubscribed`, `error`
+  Allowed values: `message`, `subscribe`, `subscribed`, `unsubscribe`, `unsubscribed`, `error`, `accepted`
 - `topic`: string
   Interpreted according to the topic name
 - `subscription_id`: integer
@@ -60,12 +60,25 @@ Conditionally used fields:
 
 ## Event types
 
+### `accepted`
+
+On the Kafka runtime, include a nonempty string `request_id` in publication
+`params` to request a durable acknowledgement. The Hub returns an
+`accepted` wrapper for the same topic with that `request_id` after Kafka
+confirms the batch transaction. Error `10006` means durable acceptance
+is unconfirmed. Retry with the same publication payload.
+
 ### `message`
 
 Used when data is sent or delivered on a topic.
 
 - Clients use `message` to submit data to topics that accept inbound payloads.
 - The hub uses `message` to publish topic data to subscribers.
+
+On `location_updates` and `proximity_updates`, every submitted `provider_id`
+must match a workspace-bound caller's provider exactly. The Hub returns
+`10004` for an out-of-scope provider and rejects the whole publication before
+accepting any item. The topic's publish permission still applies.
 
 Required fields:
 - `event`
@@ -221,10 +234,11 @@ Hub behavior:
 - the hub must check trackable movements for collisions
 - collision events must be sent immediately
 - all collision events are hub-generated
-- current repository behavior is bounded to single-hub trackable-versus-trackable collision evaluation in WGS84 on the latest normalized motion state
-- collision thresholds are meter-based and use `Trackable.radius` when present, otherwise `COLLISION_DEFAULT_RADIUS_METERS`
+- the Kafka collision processor evaluates trackable pairs within one configured tracking area using their latest WGS84 motion estimates
+- each workspace's provider and trackables are evaluated separately, and workspace subscriptions receive only verified decisions for their own participants
+- collision thresholds are meter-based and use `Trackable.radius` when present, otherwise zero
 - WGS84 collision checks use a short-range planar approximation instead of geodesic math so evaluation stays cheap on the runtime hot path
-- collision evaluation is enabled only when `COLLISIONS_ENABLED=true`
+- configure the Collision Processor with the tracking area's providers and the gateway with its transition topic
 
 Client publish allowed:
 - no
@@ -375,9 +389,20 @@ The repository WebSocket surface covers:
 - JWT-in-`params.token` handling when authorization is enabled
 
 Current repository behavior notes:
+- `fence_events` comes from the configured geofence transition topic. The Geofence Processor evaluates trackable estimates.
+- Subscriptions deliver live events from the gateway. A reconnect starts a new subscription at the live stream.
 - authorization is evaluated per WebSocket message using dedicated WebSocket topic permissions from the auth registry
-- outbound delivery is protected by a per-connection buffer; slow subscribers are disconnected instead of blocking shared fan-out
-- duplicate subscriptions are allowed
+- With `AUTH_SCOPE_BINDINGS_FILE` configured, a workspace subscription is bound to the verified issuer, subject, and token expiration. Topic permissions still apply. The Hub checks event ownership before projection or queueing and discards queued messages at token expiration. Clients can subscribe with a fresh token to resume live delivery.
+- A workspace subscription naming a foreign provider, trackable, fence, zone, or collision object fails with `10004`. An explicit location source filter must resolve to a zone in the workspace. Resource lookups that cannot establish ownership suppress the affected delivery. Workspace subscriptions suppress collision events and metadata deletes without a trusted owner.
+- outbound delivery uses bounded per-connection queues with reserved capacity for discrete events and protocol responses. Newer pending location or motion output can replace older pending output. Discrete messages can be dropped when their queue is full.
+- duplicate subscriptions are allowed, with IDs allocated uniquely across connections during hub runtime
+- location/motion subscriptions default to a single EPSG:4326 variant; `crs=local` without a zone returns the original observation, and a target zone or named CRS projects position and geometry
+- the Kafka gateway can project a committed local observation or motion estimate to WGS84 when its source zone has a valid transform
+- location and point-only motion subscriptions reuse prepared payloads for observations already in the requested EPSG:4326 coordinates
+- collision projections transform every participant and the intersection boundary
+- collision subscriptions that use WGS84 reuse the prepared collision payload
+- floor filters and fence `object_type` filters are applied
+- invalid projection requests fail at subscription time with `10002`
 
 ## Reference implementation notes
 

@@ -1,0 +1,85 @@
+image: ""
+imagePullSecrets: []
+identity:
+  id: ""
+  label: ""
+observations:
+  explicitTrackableProviders: []
+database:
+  mode: ""
+  bindingConfigMap: location-hub-db-binding
+  name: location_hub
+  runtimeSecret: ""
+  migrationSecret: ""
+  relaySecret: ""
+  caSecret: ""
+  host: location-postgres-rw
+  runtimeUser: hub_runtime
+  migrationUser: hub_migrator
+  relayUser: hub_relay
+  minVersionNum: 170000
+  requiredMajor: 0
+auth:
+  mode: oidc
+  issuer: ""
+  audience: open-location-hub
+  rolesClaim: groups
+  filesSecret: ""
+  staticPublicKeys: /etc/location-hub/auth/public.pem
+  workspaceBindings: false
+mqtt:
+  secret: ""
+  trustedLocationProviders: []
+kafka:
+  enabled: true
+  brokers: ""
+  authSecret: ""
+  authSecrets: {}
+  usernames: {}
+  scramMechanism: SCRAM-SHA-256
+  insecureLocal: false
+  caSecret: ""
+  topics:
+    observations: location-hub.observations.v1
+    assetInputs: location-hub.asset-inputs.v1
+    estimates: location-hub.motion-estimates.v1
+    estimatorState: location-hub.estimator-state.v1
+    configuration: location-hub.configuration.v1
+    fenceTransitions: location-hub.fence-transitions.v1
+    fenceState: location-hub.geofence-state.v1
+    collisionTransitions: location-hub.collision-transitions.v1
+    collisionState: location-hub.collision-state.v1
+  routerGroup: location-hub.ingress-location-processor.v1
+  configHistory: 6h
+  routerReplicas: 1
+  estimatorReplicas: 1
+  configReaderSecret: ""
+  fenceReplicas: 0
+  collisionProviderIDs: []
+  configMaxStale: 30s
+telemetry:
+  metricsEndpoint: ""
+  deployment: ""
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+network:
+  enabled: true
+  httpIngressPeers: []
+  egress: []
+dev:
+  insecureLocal: false
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+migrationResources:
+  requests:
+    cpu: 100m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

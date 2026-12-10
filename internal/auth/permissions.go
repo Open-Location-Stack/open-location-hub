@@ -67,6 +67,8 @@ type Registry struct {
 	roles map[string]rolePolicy
 }
 
+const geometryConfigurationRevisionsPath = "/v2/geometry/configuration-revisions"
+
 // LoadRegistry reads the authorization registry from the configured YAML file.
 func LoadRegistry(path string) (*Registry, error) {
 	raw, err := os.ReadFile(path)
@@ -266,6 +268,12 @@ func (r *Registry) Authorize(req *http.Request, principal *Principal) error {
 	if principal == nil {
 		return unauthorized("missing authenticated principal")
 	}
+	if req.URL.Path == geometryConfigurationRevisionsPath {
+		if req.Method == http.MethodGet && r.CanReadGeometryConfigurationRevisions(principal) {
+			return nil
+		}
+		return forbidden("geometry commit readback requires a trusted workspace binding and exact route grant")
+	}
 
 	matched := false
 	var matchedDetails []string
@@ -291,6 +299,25 @@ func (r *Registry) Authorize(req *http.Request, principal *Principal) error {
 		)
 	}
 	return forbidden("token does not satisfy the authorization rule for this endpoint", matchedDetails...)
+}
+
+// CanReadGeometryConfigurationRevisions checks the trusted binding and exact Agent route grant.
+func (r *Registry) CanReadGeometryConfigurationRevisions(principal *Principal) bool {
+	if r == nil || principal == nil {
+		return false
+	}
+	scope, _ := principal.Scope()
+	if !scope.CanReadGeometryRevisions() {
+		return false
+	}
+	for _, role := range principal.Roles {
+		for _, rule := range r.roles[role].Routes {
+			if _, read := rule.Permissions[ReadAny]; read && rule.Pattern == geometryConfigurationRevisionsPath {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // AuthorizeRPCDiscover checks whether the principal may list reachable RPC methods.

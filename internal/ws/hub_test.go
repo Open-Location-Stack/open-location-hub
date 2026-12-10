@@ -119,7 +119,7 @@ func TestPayloadBatchForSubscriptionBuildsJSONArrayFromCachedItems(t *testing.T)
 		Kind:    hub.EventLocation,
 		Scope:   hub.ScopeLocal,
 		Payload: hub.LocationEnvelope{Location: location},
-	}})
+	}}, nil)
 	if !ok {
 		t.Fatal("expected payload batch")
 	}
@@ -203,13 +203,13 @@ func TestSendWrapperCoalescesHotTopicsWhenOutboundBufferIsFull(t *testing.T) {
 	h := New(zap.NewNop(), nil, bus, nil, nil, config.AuthConfig{Enabled: false, Mode: "none"}, time.Second, 3*time.Second, time.Second, 1, 32, true)
 	conn := &connection{
 		hub:     h,
-		send:    make(chan []byte, 1),
-		pending: map[string][]byte{},
+		send:    make(chan outboundFrame, 1),
+		pending: map[string]outboundFrame{},
 		done:    make(chan struct{}),
 	}
 	subscriptionID := 7
 
-	conn.send <- []byte(`{"buffered":true}`)
+	conn.send <- outboundFrame{payload: []byte(`{"buffered":true}`)}
 	conn.sendWrapper(wrapper{Event: "message", Topic: topicLocationUpdates, SubscriptionID: &subscriptionID, Payload: json.RawMessage(`[{"source":"old"}]`)})
 	conn.sendWrapper(wrapper{Event: "message", Topic: topicLocationUpdates, SubscriptionID: &subscriptionID, Payload: json.RawMessage(`[{"source":"new"}]`)})
 
@@ -227,7 +227,7 @@ func TestSendWrapperCoalescesHotTopicsWhenOutboundBufferIsFull(t *testing.T) {
 		t.Fatal("expected pending payload to flush once channel has room")
 	}
 
-	raw := <-conn.send
+	raw := (<-conn.send).payload
 	var msg wrapper
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		t.Fatalf("decode coalesced wrapper failed: %v", err)
@@ -237,21 +237,26 @@ func TestSendWrapperCoalescesHotTopicsWhenOutboundBufferIsFull(t *testing.T) {
 	}
 }
 
-func TestSendWrapperStillDropsNonCoalescibleTopicsWhenOutboundBufferIsFull(t *testing.T) {
+func TestSendWrapperReservesOutboundCapacityForDiscreteEvents(t *testing.T) {
 	t.Parallel()
 
 	bus := hub.NewEventBus()
 	h := New(zap.NewNop(), nil, bus, nil, nil, config.AuthConfig{Enabled: false, Mode: "none"}, time.Second, 3*time.Second, time.Second, 1, 32, true)
 	conn := &connection{
 		hub:     h,
-		send:    make(chan []byte, 1),
-		pending: map[string][]byte{},
+		send:    make(chan outboundFrame, 2),
+		pending: map[string]outboundFrame{},
 		done:    make(chan struct{}),
 	}
 	subscriptionID := 9
 
-	conn.send <- []byte(`{"buffered":true}`)
-	conn.sendWrapper(wrapper{Event: "message", Topic: topicFenceEvents, SubscriptionID: &subscriptionID, Payload: json.RawMessage(`[{"id":"fence-1"}]`)})
+	conn.send <- outboundFrame{payload: []byte(`{"buffered":true}`)}
+	fence := wrapper{Event: "message", Topic: topicFenceEvents, SubscriptionID: &subscriptionID, Payload: json.RawMessage(`[{"id":"fence-1"}]`)}
+	conn.sendWrapper(fence)
+	if got := h.stats.Snapshot().WebSocketOutboundDrops; got != 0 || len(conn.send) != 2 {
+		t.Fatalf("expected the fence event to use the reserved capacity, got %d drops and %d queued", got, len(conn.send))
+	}
+	conn.sendWrapper(fence)
 
 	if len(conn.pending) != 0 {
 		t.Fatal("expected discrete topic not to be coalesced")
@@ -334,7 +339,7 @@ func readWS(t *testing.T, conn *websocket.Conn) wrapper {
 func testLocation(t *testing.T) gen.Location {
 	t.Helper()
 	point := gen.Point{Type: "Point"}
-	if err := point.Coordinates.FromGeoJsonPosition2D([]float32{1, 2}); err != nil {
+	if err := point.Coordinates.FromGeoJsonPosition2D([]float64{1, 2}); err != nil {
 		t.Fatalf("set point failed: %v", err)
 	}
 	crs := "local"

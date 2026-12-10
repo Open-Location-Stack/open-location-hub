@@ -10,10 +10,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/MicahParks/keyfunc/v3"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/formation-res/open-location-hub/internal/config"
 	"github.com/formation-res/open-location-hub/internal/observability"
@@ -33,18 +31,15 @@ func (noneAuthenticator) Authenticate(context.Context, string) (*Principal, erro
 }
 
 type oidcAuthenticator struct {
-	cfg          config.AuthConfig
-	httpClient   *http.Client
-	mu           sync.RWMutex
-	keyfunc      jwt.Keyfunc
-	lastRefresh  time.Time
-	jwksURL      string
-	refreshError error
+	cfg  config.AuthConfig
+	keys *remoteSigningKeys
 }
+
+type signingKeyLookup func(context.Context, *jwt.Token) (any, error)
 
 type staticAuthenticator struct {
 	cfg     config.AuthConfig
-	parsers []jwt.Keyfunc
+	parsers []signingKeyLookup
 }
 
 type hybridAuthenticator struct {
@@ -53,6 +48,24 @@ type hybridAuthenticator struct {
 
 // NewAuthenticator builds the configured authentication strategy.
 func NewAuthenticator(ctx context.Context, cfg config.AuthConfig) (Authenticator, error) {
+	if cfg.ScopeBindingsFile == "" {
+		return newAuthenticator(ctx, cfg)
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	bindings, err := loadScopeBindings(cfg.ScopeBindingsFile, cfg.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	verifier, err := newAuthenticator(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return scopedAuthenticator{verifier: verifier, bindings: bindings}, nil
+}
+
+func newAuthenticator(ctx context.Context, cfg config.AuthConfig) (Authenticator, error) {
 	if !cfg.Enabled || cfg.Mode == "none" {
 		return noneAuthenticator{}, nil
 	}
@@ -61,22 +74,22 @@ func NewAuthenticator(ctx context.Context, cfg config.AuthConfig) (Authenticator
 	case "oidc":
 		return newOIDCAuthenticator(ctx, cfg)
 	case "static":
-		return newStaticAuthenticator(cfg)
+		return newStaticAuthenticator(ctx, cfg)
 	case "hybrid":
 		var authenticators []Authenticator
+		if len(cfg.StaticPublicKeys) > 0 {
+			s, err := newStaticAuthenticator(ctx, cfg)
+			if err != nil {
+				return nil, err
+			}
+			authenticators = append(authenticators, s)
+		}
 		if cfg.Issuer != "" {
 			o, err := newOIDCAuthenticator(ctx, cfg)
 			if err != nil {
 				return nil, err
 			}
 			authenticators = append(authenticators, o)
-		}
-		if len(cfg.StaticPublicKeys) > 0 {
-			s, err := newStaticAuthenticator(cfg)
-			if err != nil {
-				return nil, err
-			}
-			authenticators = append(authenticators, s)
 		}
 		if len(authenticators) == 0 {
 			return nil, errors.New("hybrid mode has no valid authenticator configured")
@@ -88,36 +101,35 @@ func NewAuthenticator(ctx context.Context, cfg config.AuthConfig) (Authenticator
 }
 
 func newOIDCAuthenticator(ctx context.Context, cfg config.AuthConfig) (Authenticator, error) {
-	a := &oidcAuthenticator{
-		cfg: cfg,
-		httpClient: &http.Client{
-			Timeout: cfg.HTTPTimeout,
-		},
+	issuer, err := remoteKeyURL(cfg.Issuer)
+	if err != nil {
+		return nil, fmt.Errorf("invalid OIDC issuer: %w", err)
 	}
-	start := time.Now()
-	if err := a.refreshVerifier(ctx); err != nil {
-		observability.Global().RecordDependencyEvent(ctx, "auth", "oidc_init", "failure")
-		return nil, err
-	}
-	observability.Global().RecordDependencyEvent(ctx, "auth", "oidc_init", "success")
-	observability.Global().RecordProcessingDuration(observability.WithIngestTransport(ctx, "internal"), "auth_oidc_init", "auth", time.Since(start))
-	return a, nil
+	keys := newRemoteSigningKeys(ctx, cfg, "oidc_refresh", func(ctx context.Context, client *http.Client) (string, error) {
+		provider, err := oidc.NewProvider(withHTTPClient(ctx, client), cfg.Issuer)
+		if err != nil {
+			return "", err
+		}
+		var metadata struct {
+			JWKSURI string `json:"jwks_uri"`
+		}
+		if err := provider.Claims(&metadata); err != nil {
+			return "", err
+		}
+		endpoint, err := remoteKeyURL(metadata.JWKSURI)
+		if err != nil {
+			return "", err
+		}
+		if issuer.Scheme == "https" && endpoint.Scheme != "https" {
+			return "", errors.New("HTTPS issuer returned an insecure JWKS URL")
+		}
+		return endpoint.String(), nil
+	})
+	return &oidcAuthenticator{cfg: cfg, keys: keys}, nil
 }
 
 func (a *oidcAuthenticator) Authenticate(ctx context.Context, token string) (*Principal, error) {
 	start := time.Now()
-	if err := a.ensureFresh(ctx); err != nil {
-		observability.Global().RecordDependencyEvent(ctx, "auth", "authenticate", "failure")
-		return nil, unauthorized("unable to refresh OIDC verifier")
-	}
-
-	a.mu.RLock()
-	keyfn := a.keyfunc
-	a.mu.RUnlock()
-	if keyfn == nil {
-		return nil, unauthorized("missing OIDC verifier")
-	}
-
 	claims := jwt.MapClaims{}
 	parser := jwt.NewParser(
 		jwt.WithValidMethods(cleanStrings(a.cfg.AllowedAlgs)),
@@ -125,7 +137,7 @@ func (a *oidcAuthenticator) Authenticate(ctx context.Context, token string) (*Pr
 		jwt.WithExpirationRequired(),
 		jwt.WithIssuer(a.cfg.Issuer),
 	)
-	parsed, err := parser.ParseWithClaims(token, claims, keyfn)
+	parsed, err := parser.ParseWithClaims(token, claims, a.keys.keyfunc(ctx))
 	if err != nil {
 		observability.Global().RecordDependencyEvent(ctx, "auth", "authenticate", "failure")
 		return nil, unauthorized("invalid bearer token")
@@ -147,75 +159,22 @@ func (a *oidcAuthenticator) Authenticate(ctx context.Context, token string) (*Pr
 	return principalFromClaims(rawClaims, a.cfg), nil
 }
 
-func (a *oidcAuthenticator) ensureFresh(ctx context.Context) error {
-	a.mu.RLock()
-	needsRefresh := a.keyfunc == nil || time.Since(a.lastRefresh) > a.cfg.OIDCJWKSRefreshTTL
-	hasVerifier := a.keyfunc != nil
-	a.mu.RUnlock()
-	if !needsRefresh {
-		return nil
-	}
-	if err := a.refreshVerifier(ctx); err != nil {
-		if hasVerifier {
-			return nil
-		}
-		observability.Global().RecordDependencyEvent(ctx, "auth", "oidc_refresh", "failure")
-		return err
-	}
-	observability.Global().RecordDependencyEvent(ctx, "auth", "oidc_refresh", "success")
-	return nil
-}
-
-func (a *oidcAuthenticator) refreshVerifier(ctx context.Context) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.keyfunc != nil && time.Since(a.lastRefresh) <= a.cfg.OIDCJWKSRefreshTTL {
-		return nil
-	}
-
-	provider, err := oidc.NewProvider(withHTTPClient(ctx, a.httpClient), a.cfg.Issuer)
-	if err != nil {
-		a.refreshError = err
-		return err
-	}
-
-	var metadata struct {
-		JWKSURI string `json:"jwks_uri"`
-	}
-	if err := provider.Claims(&metadata); err != nil {
-		a.refreshError = err
-		return err
-	}
-	if strings.TrimSpace(metadata.JWKSURI) == "" {
-		err := errors.New("OIDC metadata missing jwks_uri")
-		a.refreshError = err
-		return err
-	}
-	jwks, err := keyfunc.NewDefaultCtx(context.Background(), []string{metadata.JWKSURI})
-	if err != nil {
-		a.refreshError = err
-		return err
-	}
-	a.keyfunc = jwks.Keyfunc
-	a.jwksURL = metadata.JWKSURI
-	a.lastRefresh = time.Now()
-	a.refreshError = nil
-	return nil
-}
-
-func newStaticAuthenticator(cfg config.AuthConfig) (Authenticator, error) {
-	parsers := make([]jwt.Keyfunc, 0, len(cfg.StaticPublicKeys))
+func newStaticAuthenticator(ctx context.Context, cfg config.AuthConfig) (Authenticator, error) {
+	var local, remote []signingKeyLookup
 	for _, raw := range cfg.StaticPublicKeys {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
 		}
 		if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
-			jwks, err := keyfunc.NewDefaultCtx(context.Background(), []string{raw})
+			endpoint, err := remoteKeyURL(raw)
 			if err != nil {
 				return nil, err
 			}
-			parsers = append(parsers, jwks.Keyfunc)
+			keys := newRemoteSigningKeys(ctx, cfg, "static_jwks_refresh", func(context.Context, *http.Client) (string, error) {
+				return endpoint.String(), nil
+			})
+			remote = append(remote, keys.lookup)
 			continue
 		}
 		if _, err := os.Stat(raw); err == nil {
@@ -229,17 +188,18 @@ func newStaticAuthenticator(cfg config.AuthConfig) (Authenticator, error) {
 		if err != nil {
 			return nil, err
 		}
-		parsers = append(parsers, func(t *jwt.Token) (any, error) {
+		local = append(local, func(context.Context, *jwt.Token) (any, error) {
 			return pub, nil
 		})
 	}
+	parsers := append(local, remote...)
 	if len(parsers) == 0 {
 		return nil, errors.New("no static keys configured")
 	}
 	return &staticAuthenticator{cfg: cfg, parsers: parsers}, nil
 }
 
-func (a *staticAuthenticator) Authenticate(_ context.Context, token string) (*Principal, error) {
+func (a *staticAuthenticator) Authenticate(ctx context.Context, token string) (*Principal, error) {
 	for _, keyfn := range a.parsers {
 		claims := jwt.MapClaims{}
 		options := []jwt.ParserOption{
@@ -254,7 +214,7 @@ func (a *staticAuthenticator) Authenticate(_ context.Context, token string) (*Pr
 			options = append(options, jwt.WithAudience(aud))
 		}
 		parser := jwt.NewParser(options...)
-		parsed, err := parser.ParseWithClaims(token, claims, keyfn)
+		parsed, err := parser.ParseWithClaims(token, claims, func(t *jwt.Token) (any, error) { return keyfn(ctx, t) })
 		if err != nil {
 			continue
 		}

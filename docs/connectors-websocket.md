@@ -12,7 +12,7 @@ approach:
 - [`connectors/opensky/README.md`](../connectors/opensky/README.md)
 
 Protocol details live in
-[`specifications/omlox/websocket.md`](specifications/omlox/websocket.md).
+[`specifications/omlox/websocket.md`](../specifications/omlox/websocket.md).
 
 ## When To Choose WebSocket
 
@@ -103,6 +103,11 @@ This is useful when you want to:
 - capture NDJSON logs during local testing
 - confirm that your metadata bootstrap and location mapping behave as expected
 
+Location and motion subscriptions default to WGS84. For the original
+coordinates, subscribe with `params.crs` set to `local` and omit
+`params.zone_id`. To receive a WGS84 position from a local observation, the
+source zone must have a valid ground control point transform.
+
 ## Metadata Bootstrap
 
 Most connectors need more than a socket sender. The bundled examples also use
@@ -130,16 +135,12 @@ That split is usually the easiest connector design:
 
 For local development:
 
-1. Start the shared demo runtime:
-
-```bash
-local-hub/start_demo.sh
-```
+1. Start the [local Kafka setup](../local-hub/README.md).
 
 2. Fetch a token when auth is enabled:
 
 ```bash
-local-hub/fetch_demo_token.sh
+local-hub/fetch_demo_token.sh .env.example
 ```
 
 3. Run your connector against the local hub with `HUB_HTTP_URL`,

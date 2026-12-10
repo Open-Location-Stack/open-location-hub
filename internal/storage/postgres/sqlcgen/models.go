@@ -9,12 +9,66 @@ import (
 )
 
 type Fence struct {
-	ID        pgtype.UUID
-	Name      pgtype.Text
-	ForeignID pgtype.Text
-	Payload   []byte
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID          pgtype.UUID
+	Name        pgtype.Text
+	ForeignID   pgtype.Text
+	Payload     []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	WorkspaceID pgtype.Text
+	ZoneRef     pgtype.UUID
+}
+
+type HubConfigChange struct {
+	Revision     int64
+	ChangeID     int64
+	ResourceKind string
+	Operation    string
+	Previous     []byte
+	Current      []byte
+}
+
+type HubConfigHead struct {
+	Singleton bool
+	Revision  int64
+}
+
+type HubConfigOutbox struct {
+	Revision      int64
+	TransactionID pgtype.Uint64
+	CreatedAt     pgtype.Timestamptz
+	PublishedAt   pgtype.Timestamptz
+}
+
+type HubDeploymentBinding struct {
+	Singleton    bool
+	BindingID    string
+	DatabaseMode string
+	HubID        pgtype.UUID
+}
+
+type HubGeometryCommitReceipt struct {
+	WorkspaceID           string
+	ResourceKind          string
+	ResourceID            string
+	GeometryRevision      pgtype.Int8
+	GeometryDeleted       pgtype.Bool
+	GeometryPayloadSha256 pgtype.Text
+}
+
+type HubGeometrySourceEvidence struct {
+	WorkspaceID                  string
+	ResourceKind                 string
+	ResourceID                   string
+	GeometryTombstoneForeignID   pgtype.Text
+	GeometrySourceRevisionSha256 pgtype.Text
+}
+
+type HubGeometryTombstoneSource struct {
+	WorkspaceID                string
+	ResourceKind               string
+	ResourceID                 string
+	GeometryTombstoneForeignID pgtype.Text
 }
 
 type HubMetadatum struct {
@@ -25,29 +79,43 @@ type HubMetadatum struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type HubResourceOwnershipClaim struct {
+	ResourceKind                 string
+	ResourceID                   string
+	WorkspaceID                  string
+	GeometryRevision             pgtype.Int8
+	GeometryDeleted              pgtype.Bool
+	GeometryPayloadSha256        pgtype.Text
+	GeometryTombstoneForeignID   pgtype.Text
+	GeometrySourceRevisionSha256 pgtype.Text
+}
+
 type Provider struct {
-	ID        string
-	Type      string
-	Name      pgtype.Text
-	Payload   []byte
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID          string
+	Type        string
+	Name        pgtype.Text
+	Payload     []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	WorkspaceID pgtype.Text
 }
 
 type Trackable struct {
-	ID        pgtype.UUID
-	Type      string
-	Name      pgtype.Text
-	Payload   []byte
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID          pgtype.UUID
+	Type        string
+	Name        pgtype.Text
+	Payload     []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	WorkspaceID pgtype.Text
 }
 
 type Zone struct {
-	ID        pgtype.UUID
-	Type      string
-	ForeignID pgtype.Text
-	Payload   []byte
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID          pgtype.UUID
+	Type        string
+	ForeignID   pgtype.Text
+	Payload     []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	WorkspaceID pgtype.Text
 }

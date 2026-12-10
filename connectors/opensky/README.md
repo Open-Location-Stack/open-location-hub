@@ -28,16 +28,17 @@ Alternate built-in presets:
 
 ## Shared Local Hub
 
-Start the reusable local hub runtime first:
+Start the gateway and processors using the [local Kafka setup](../../local-hub/README.md).
 
-```bash
-local-hub/start_demo.sh
-```
+The connector publishes WGS84 observations. The Location Kalman Filter
+Processor derives trackable motion from those observations. With the Geofence
+Processor and gateway fence delivery enabled, the airport fence bootstrap
+lets you observe sector entries and exits.
 
 Fetch an admin token when auth is enabled:
 
 ```bash
-local-hub/fetch_demo_token.sh
+local-hub/fetch_demo_token.sh .env.example
 ```
 
 ## Required Inputs
@@ -57,11 +58,7 @@ Optional tuning:
 
 ## Setup
 
-1. Start the shared local hub:
-
-```bash
-local-hub/start_demo.sh
-```
+1. Start the [local Kafka setup](../../local-hub/README.md).
 
 2. Copy `.env.example` to `.env.local`:
 
@@ -108,7 +105,7 @@ uv run --project scripts python scripts/check_fence_alignment.py --env-file conn
 - one OpenSky state vector becomes one OMLOX `Location`
 - aircraft `icao24` identifiers become deterministic hub `Trackable` IDs
 - `provider_id` defaults to `opensky-demo`
-- `provider_type` defaults to `adsb`
+- `provider_type` defaults to `unknown` (OMLOX technology; feed identity remains in `properties.connector`)
 - `source` is `opensky:<icao24>`
 - callsign, country, on-ground state, altitude, and squawk go into `Location.properties`
 

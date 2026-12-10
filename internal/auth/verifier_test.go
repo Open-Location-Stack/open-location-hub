@@ -5,9 +5,13 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,6 +57,163 @@ func TestStaticAuthenticatorAcceptsToken(t *testing.T) {
 	}
 	if principal.Subject != "test" {
 		t.Fatalf("unexpected subject %q", principal.Subject)
+	}
+	if _, ok := principal.Scope(); ok {
+		t.Fatal("an unconfigured authenticator attached a scope")
+	}
+}
+
+func TestOIDCAuthenticatorRecoversFromColdStartAndServesCachedKeysDuringOutage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	privateKey, _ := makeKeypair(t)
+	var requests atomic.Int32
+	var issuerAvailable atomic.Bool
+	var slowDiscovery atomic.Bool
+	blockDiscovery := make(chan struct{})
+	discoveryStarted := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if !issuerAvailable.Load() {
+			http.Error(w, "issuer unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			if slowDiscovery.Load() {
+				discoveryStarted <- struct{}{}
+				<-blockDiscovery
+				http.Error(w, "issuer unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			issuer := "http://" + r.Host
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": issuer + "/keys"})
+		case "/keys":
+			writeSigningKeys(t, w, "initial", &privateKey.PublicKey)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	defer close(blockDiscovery)
+	issuer := server.URL
+	cfg := config.AuthConfig{Enabled: true, Mode: "oidc", Issuer: issuer, Audience: []string{"hub"}, AllowedAlgs: []string{"RS256"}, HTTPTimeout: time.Second}
+	authenticator, err := NewAuthenticator(ctx, cfg)
+	if err != nil || requests.Load() != 0 {
+		t.Fatalf("startup contacted unavailable issuer: requests=%d error=%v", requests.Load(), err)
+	}
+	valid := signRemoteToken(t, privateKey, "initial", issuer, "hub", time.Now().Add(time.Hour))
+	if _, err := authenticator.Authenticate(ctx, valid); err == nil {
+		t.Fatal("accepted a token before obtaining signing keys")
+	}
+	coldRequestCount := requests.Load()
+	if _, err := authenticator.Authenticate(ctx, valid); err == nil || requests.Load() != coldRequestCount {
+		t.Fatal("failed refresh should be rate limited")
+	}
+	issuerAvailable.Store(true)
+	keys := authenticator.(*oidcAuthenticator).keys
+	keys.mu.Lock()
+	keys.nextAttempt = time.Time{}
+	keys.mu.Unlock()
+	if _, err := authenticator.Authenticate(ctx, valid); err != nil {
+		t.Fatalf("existing authenticator did not recover: %v", err)
+	}
+	wrongAudience := signRemoteToken(t, privateKey, "initial", issuer, "another-service", time.Now().Add(time.Hour))
+	expired := signRemoteToken(t, privateKey, "initial", issuer, "hub", time.Now().Add(-time.Hour))
+	for _, invalid := range []string{wrongAudience, expired} {
+		if _, err := authenticator.Authenticate(ctx, invalid); err == nil {
+			t.Fatal("accepted a token that failed claim validation")
+		}
+	}
+
+	// Simulate an issuer that stalls during refresh after keys were cached.
+	slowDiscovery.Store(true)
+	keys.mu.Lock()
+	keys.refreshAt = time.Time{}
+	keys.nextAttempt = time.Time{}
+	keys.mu.Unlock()
+	if _, err := authenticator.Authenticate(ctx, valid); err != nil {
+		t.Fatalf("cached token failed during refresh: %v", err)
+	}
+	select {
+	case <-discoveryStarted:
+	case <-time.After(time.Second):
+		t.Fatal("refresh did not start")
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	unknown := signRemoteToken(t, privateKey, "unknown", issuer, "hub", time.Now().Add(time.Hour))
+	if _, err := authenticator.Authenticate(requestCtx, unknown); err == nil {
+		t.Fatal("accepted a token with an unknown key while issuer was unavailable")
+	}
+	if _, err := authenticator.Authenticate(ctx, valid); err != nil {
+		t.Fatalf("cached token failed during issuer outage: %v", err)
+	}
+}
+
+func TestStaticJWKSRecoversAndHybridAcceptsPEMWithoutNetwork(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	privateKey, pemKey := makeKeypair(t)
+	var requests atomic.Int32
+	var available atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		if !available.Load() {
+			http.Error(w, "keys unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		writeSigningKeys(t, w, "remote", &privateKey.PublicKey)
+	}))
+	defer server.Close()
+	cfg := config.AuthConfig{Enabled: true, Mode: "hybrid", Issuer: server.URL, Audience: []string{"hub"}, AllowedAlgs: []string{"RS256"}, StaticPublicKeys: []string{server.URL, pemKey}}
+	valid := signRemoteToken(t, privateKey, "remote", cfg.Issuer, "hub", time.Now().Add(time.Hour))
+	hybrid, err := NewAuthenticator(ctx, cfg)
+	if err != nil {
+		t.Fatalf("hybrid startup failed: %v", err)
+	}
+	if _, err := hybrid.Authenticate(ctx, valid); err != nil || requests.Load() != 0 {
+		t.Fatalf("hybrid did not use local key first: requests=%d error=%v", requests.Load(), err)
+	}
+	cfg.Mode = "static"
+	cfg.StaticPublicKeys = []string{server.URL}
+	remote, err := NewAuthenticator(ctx, cfg)
+	if err != nil || requests.Load() != 0 {
+		t.Fatalf("static JWKS startup used network: requests=%d error=%v", requests.Load(), err)
+	}
+	if _, err := remote.Authenticate(ctx, valid); err == nil {
+		t.Fatal("static JWKS accepted token without keys")
+	}
+	available.Store(true)
+	time.Sleep(keyRefreshCooldown)
+	if _, err := remote.Authenticate(ctx, valid); err != nil {
+		t.Fatalf("static JWKS failed after service recovery: %v", err)
+	}
+}
+
+func signRemoteToken(t *testing.T, key *rsa.PrivateKey, kid, issuer, audience string, expiration time.Time) string {
+	t.Helper()
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"iss": issuer, "sub": "track-publisher", "aud": audience, "exp": expiration.Unix(),
+	})
+	token.Header["kid"] = kid
+	raw, err := token.SignedString(key)
+	if err != nil {
+		t.Fatalf("sign test token: %v", err)
+	}
+	return raw
+}
+
+func writeSigningKeys(t *testing.T, w http.ResponseWriter, kid string, key *rsa.PublicKey) {
+	t.Helper()
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+		"kid": kid, "kty": "RSA", "alg": "RS256", "use": "sig",
+		"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
+	}}}); err != nil {
+		t.Errorf("respond with signing keys: %v", err)
 	}
 }
 

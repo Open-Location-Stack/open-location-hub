@@ -1,0 +1,33 @@
+broker:
+  version: 4.3.2
+  replicas: 3
+  storageType: persistent-claim
+  ephemeralSizeLimit: ""
+  storageClass: ""
+  storage: 50Gi
+  minInSyncReplicas: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 768Mi
+    limits:
+      memory: 2Gi
+kafka:
+  topics:
+    observations: location-hub.observations.v1
+    assetInputs: location-hub.asset-inputs.v1
+    estimates: location-hub.motion-estimates.v1
+    estimatorState: location-hub.estimator-state.v1
+    configuration: location-hub.configuration.v1
+    fenceTransitions: location-hub.fence-transitions.v1
+    fenceState: location-hub.geofence-state.v1
+    collisionTransitions: location-hub.collision-transitions.v1
+    collisionState: location-hub.collision-state.v1
+  # Optional consumer group for the read-only FORMATION projector identity.
+  formationProjectorGroup: ""
+  routerGroup: location-hub.ingress-location-processor.v1
+  partitions: 12
+  logRetentionMs: 21600000
+  topicRetentionMs: {}
+dev:
+  singleNode: false

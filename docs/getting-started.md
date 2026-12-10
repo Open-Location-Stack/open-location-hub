@@ -1,60 +1,16 @@
-# Getting Started
+# Getting started
 
-If you want to try Open Location Hub on your laptop, this repository includes two
-ready-made local runtime paths:
+Start the [local Kafka stack](../local-hub/README.md) to run the Hub gateway,
+Kafka, PostgreSQL, Mosquitto and Dex. The same guide starts the location and
+geofence processors and shows how to enable collisions for a tracking area.
+Use the [Kubernetes guide](../deploy/kubernetes/README.md) for deployment.
 
-- a basic compose stack from [`docker-compose.yml`](docker-compose.yml) with the hub, Postgres, Mosquitto, and Dex
-- a local demo stack with observability in [`local-hub/`](local-hub) with the hub, Postgres, Mosquitto, Dex, SigNoz, ClickHouse, and the OpenTelemetry collector
-
-Use the basic stack if you want the shortest path to a working hub runtime.
-Use the local demo stack if you also want observability while you
-experiment.
-
-## Fast Path
-
-For the basic local stack:
+Check the gateway and fetch a token from Dex.
 
 ```bash
-cp .env.example .env
-just compose-up
+curl -fsS http://localhost:8080/readyz
+local-hub/fetch_demo_token.sh .env.example
 ```
-
-For the local demo stack with observability:
-
-```bash
-just local-hub-up
-```
-
-If you prefer the underlying scripts for the local demo stack:
-
-```bash
-local-hub/start_demo.sh
-local-hub/fetch_demo_token.sh
-```
-
-## Published Docker Image
-
-If you do not want to build the hub first, use the published Docker Hub image:
-[`tryformation/openlocationhub`](https://hub.docker.com/r/tryformation/openlocationhub).
-
-As of 2026-06-11, the published tags include `0.1.8` and `latest`, and
-`latest` points to the current release image.
-
-Pull the current release explicitly with:
-
-```bash
-docker pull tryformation/openlocationhub:0.1.8
-```
-
-Or follow the moving release tag with:
-
-```bash
-docker pull tryformation/openlocationhub:latest
-```
-
-Use the published image when you already have Postgres, Mosquitto, and your
-identity provider handled elsewhere. Use the local compose and demo stacks when
-you want the full reference setup from this repository.
 
 ## Command Line Client
 
@@ -83,36 +39,9 @@ olh login \
 
 The CLI covers resource CRUD, ingest helpers, WebSocket streams, and RPC calls.
 
-## Which Stack To Use
+## Try a connector
 
-- Basic compose stack:
-  best when you want the hub plus its core dependencies only
-- Local demo stack with observability:
-  best when you want the hub plus a prewired observability setup for traces, metrics, and logs
-
-The basic stack uses the repository root [`docker-compose.yml`](docker-compose.yml).
-The local demo stack is documented in [`local-hub/README.md`](../local-hub/README.md).
-
-## What This Setup Is For
-
-- local development and experimentation
-- validating connector behavior against a real hub runtime
-- inspecting OTLP telemetry during laptop demos and debugging
-
-This starter stack is not positioned as a production deployment recipe.
-
-## Notes
-
-- the basic compose stack includes the hub, Postgres, Mosquitto, and Dex
-- Dex is included because it is convenient for local OIDC and repeatable demo users, not because it is the recommended production IdP choice.
-- the local demo stack adds SigNoz, ClickHouse, and the OpenTelemetry collector around that core runtime
-- SigNoz is included because it is easy to bootstrap and script for modern local observability workflows, but the hub does not depend on SigNoz specifically.
-- The hub exports standard OTLP signals, so it can use other OpenTelemetry-compatible collectors and observability stacks.
-
-## Good Next Steps
-
-- [`connectors/gtfs/README.md`](../connectors/gtfs/README.md) for GTFS transit vehicle ingest over WebSocket or MQTT
-- [`connectors/opensky/README.md`](../connectors/opensky/README.md) for OpenSky aircraft ingest over WebSocket
-- [`connectors/replay/README.md`](../connectors/replay/README.md) for replaying captured `location_updates` traffic
-- [`docs/index.md`](index.md) for the full software documentation set
-- [`docs/connectors.md`](connectors.md) for connector structure and transport guidance
+- [GTFS transit ingest](../connectors/gtfs/README.md)
+- [OpenSky aircraft ingest](../connectors/opensky/README.md)
+- [Replay captured locations](../connectors/replay/README.md)
+- [Connector guide](connectors.md)

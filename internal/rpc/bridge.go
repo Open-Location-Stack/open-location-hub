@@ -31,6 +31,8 @@ const (
 	errCodeNoSuccess      = -32002
 	errCodeMalformed      = -32003
 	errCodeUnsupported    = -32050
+	pingMethod            = "com.omlox.ping"
+	identifyMethod        = "com.omlox.identify"
 )
 
 // Publisher defines the MQTT operations required by the RPC bridge.
@@ -89,7 +91,8 @@ const (
 )
 
 type availabilityEntry struct {
-	Source methodSource
+	Source    methodSource
+	ExpiresAt time.Time
 }
 
 type pendingRequest struct {
@@ -171,16 +174,27 @@ func (b *Bridge) AvailableMethods(ctx context.Context) (gen.RpcAvailableMethods,
 	if err := b.authorizeDiscover(ctx); err != nil {
 		return nil, err
 	}
+	if workspaceCaller(ctx) {
+		return gen.RpcAvailableMethods{
+			pingMethod:     {HandlerId: []string{b.cfg.HandlerID}},
+			identifyMethod: {HandlerId: []string{b.cfg.HandlerID}},
+		}, nil
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	out := make(gen.RpcAvailableMethods, len(b.available))
 	for method, handlers := range b.available {
 		entry := gen.RpcAvailableMethodsEntry{HandlerId: make([]string, 0, len(handlers))}
-		for handlerID := range handlers {
+		for handlerID, available := range handlers {
+			if !available.live() {
+				continue
+			}
 			entry.HandlerId = append(entry.HandlerId, handlerID)
 		}
 		slices.Sort(entry.HandlerId)
-		out[method] = entry
+		if len(entry.HandlerId) > 0 {
+			out[method] = entry
+		}
 	}
 	return out, nil
 }
@@ -203,6 +217,19 @@ func (b *Bridge) Invoke(ctx context.Context, request gen.JsonRpcRequest) (json.R
 
 	params := request.Params
 	notifyOnly := request.Id == nil && (params == nil || params.UnderscoreCallerId == nil)
+	if workspaceCaller(ctx) {
+		if !b.workspaceDiagnostic(request) {
+			outcome = "no_handler"
+			return errorResponse(request.Id, errCodeUnknownHandler, "no handler available for method", nil), false, nil
+		}
+		// A local diagnostic never registers a response on the shared MQTT bridge.
+		response, err := b.invokeLocal(ctx, request)
+		if err != nil {
+			outcome = "failure"
+			return errorResponse(request.Id, errCodeInternal, err.Error(), nil), false, nil
+		}
+		return response, notifyOnly, nil
+	}
 	targetLocal, targetExternal, rawErr := b.dispatchTargets(request)
 	if rawErr != nil {
 		outcome = "invalid"
@@ -308,7 +335,7 @@ func (b *Bridge) publishAnnouncements(ctx context.Context) {
 }
 
 func (b *Bridge) registerBuiltins() {
-	b.methods["com.omlox.ping"] = methodHandlerFunc(func(ctx context.Context, request gen.JsonRpcRequest) (map[string]any, error) {
+	b.methods[pingMethod] = methodHandlerFunc(func(ctx context.Context, request gen.JsonRpcRequest) (map[string]any, error) {
 		return map[string]any{
 			"handler_id": b.cfg.HandlerID,
 			"message":    "pong",
@@ -316,12 +343,17 @@ func (b *Bridge) registerBuiltins() {
 			"timestamp":  time.Now().UTC().Format(time.RFC3339Nano),
 		}, nil
 	})
-	b.methods["com.omlox.identify"] = methodHandlerFunc(func(ctx context.Context, request gen.JsonRpcRequest) (map[string]any, error) {
+	b.methods[identifyMethod] = methodHandlerFunc(func(ctx context.Context, request gen.JsonRpcRequest) (map[string]any, error) {
 		methods := make([]string, 0, len(b.methods))
 		for method := range b.methods {
 			methods = append(methods, method)
 		}
 		slices.Sort(methods)
+		mqttBridge := b.mqtt != nil
+		if workspaceCaller(ctx) {
+			methods = []string{identifyMethod, pingMethod}
+			mqttBridge = false
+		}
 		buildVersion := "dev"
 		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 			buildVersion = info.Main.Version
@@ -335,7 +367,7 @@ func (b *Bridge) registerBuiltins() {
 			"methods":    methods,
 			"modes": map[string]any{
 				"local_handlers": true,
-				"mqtt_bridge":    b.mqtt != nil,
+				"mqtt_bridge":    mqttBridge,
 			},
 			"request_method": request.Method,
 		}, nil
@@ -407,6 +439,26 @@ func (b *Bridge) authorizeInvoke(ctx context.Context, method string) error {
 	return b.cfg.Authorizer.AuthorizeRPCInvoke(principal, method)
 }
 
+func workspaceCaller(ctx context.Context) bool {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok {
+		return false
+	}
+	scope, _ := principal.Scope()
+	return scope.WorkspaceID() != ""
+}
+
+func (b *Bridge) workspaceDiagnostic(request gen.JsonRpcRequest) bool {
+	if request.Method != pingMethod && request.Method != identifyMethod {
+		return false
+	}
+	if request.Params == nil || request.Params.UnderscoreHandlerId == nil {
+		return true
+	}
+	handler := strings.TrimSpace(*request.Params.UnderscoreHandlerId)
+	return handler == "" || handler == b.cfg.HandlerID
+}
+
 func (b *Bridge) validateRequest(request gen.JsonRpcRequest) (json.RawMessage, bool) {
 	if strings.TrimSpace(request.Method) == "" || request.Jsonrpc != jsonRPCVersion {
 		return errorResponse(request.Id, errCodeInvalidRequest, "invalid json-rpc request", nil), false
@@ -464,7 +516,7 @@ func (b *Bridge) publish(ctx context.Context, topic string, payload any, retaine
 	return b.mqtt.PublishJSON(ctx, topic, payload, retained)
 }
 
-func (b *Bridge) handleAvailable(_ context.Context, topic string, payload []byte) error {
+func (b *Bridge) handleAvailable(ctx context.Context, topic string, payload []byte) error {
 	parts := strings.Split(strings.Trim(topic, "/"), "/")
 	if len(parts) < 5 {
 		return nil
@@ -472,7 +524,11 @@ func (b *Bridge) handleAvailable(_ context.Context, topic string, payload []byte
 	method := parts[len(parts)-1]
 	if len(payload) == 0 {
 		b.mu.Lock()
-		delete(b.available, method)
+		for id, entry := range b.available[method] {
+			if entry.Source == methodSourceExternal {
+				delete(b.available[method], id)
+			}
+		}
 		b.mu.Unlock()
 		return nil
 	}
@@ -506,11 +562,18 @@ func (b *Bridge) handleAvailable(_ context.Context, topic string, payload []byte
 	}
 
 	if len(handlerIDs) == 0 {
-		handlerIDs[method] = struct{}{}
+		return nil
 	}
 	b.mu.Lock()
 	for handlerID := range handlerIDs {
 		b.ensureAvailableLocked(method, handlerID, methodSourceExternal)
+		if expiry, ok := mqtt.MessageExpiry(ctx); ok {
+			entry := b.available[method][handlerID]
+			if entry.Source == methodSourceExternal {
+				entry.ExpiresAt = time.Now().Add(expiry)
+				b.available[method][handlerID] = entry
+			}
+		}
 	}
 	b.mu.Unlock()
 	return nil
@@ -634,7 +697,7 @@ func (b *Bridge) hasExternalMethod(method string) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	for handlerID, entry := range b.available[method] {
-		if entry.Source == methodSourceExternal && handlerID != b.cfg.HandlerID {
+		if entry.live() && entry.Source == methodSourceExternal && handlerID != b.cfg.HandlerID {
 			return true
 		}
 	}
@@ -645,14 +708,21 @@ func (b *Bridge) hasExternalHandler(method, handlerID string) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	entry, ok := b.available[method][handlerID]
-	return ok && entry.Source == methodSourceExternal
+	return ok && entry.live() && entry.Source == methodSourceExternal
 }
 
 func (b *Bridge) ensureAvailableLocked(method, handlerID string, source methodSource) {
 	if b.available[method] == nil {
 		b.available[method] = map[string]availabilityEntry{}
 	}
-	b.available[method][handlerID] = availabilityEntry{Source: source}
+	if existing, ok := b.available[method][handlerID]; ok && existing.Source == methodSourceLocal {
+		return
+	}
+	entry := availabilityEntry{Source: source}
+	if source == methodSourceExternal {
+		entry.ExpiresAt = time.Now().Add(120 * time.Second)
+	}
+	b.available[method][handlerID] = entry
 }
 
 type methodHandlerFunc func(context.Context, gen.JsonRpcRequest) (map[string]any, error)
@@ -745,4 +815,8 @@ func responseIsError(payload []byte) bool {
 	}
 	_, ok := probe["error"]
 	return ok
+}
+
+func (e availabilityEntry) live() bool {
+	return e.Source == methodSourceLocal || e.ExpiresAt.IsZero() || time.Now().Before(e.ExpiresAt)
 }

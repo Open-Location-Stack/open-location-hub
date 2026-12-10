@@ -88,14 +88,16 @@ type ProximityEnvelope struct {
 // TrackableMotionEnvelope keeps a motion payload together with its GeoJSON
 // representation when useful for downstream consumers.
 type TrackableMotionEnvelope struct {
-	Motion gen.TrackableMotion `json:"motion"`
+	Motion   gen.TrackableMotion  `json:"motion"`
+	Original *gen.TrackableMotion `json:"-"`
 
 	motionJSON json.RawMessage `json:"-"`
 }
 
 // CollisionEnvelope wraps a collision event.
 type CollisionEnvelope struct {
-	Event gen.CollisionEvent `json:"event"`
+	Event       gen.CollisionEvent `json:"event"`
+	WorkspaceID string             `json:"-"`
 
 	eventJSON json.RawMessage `json:"-"`
 }
@@ -108,7 +110,13 @@ type MetadataChange struct {
 	Operation string    `json:"operation"`
 	Timestamp time.Time `json:"timestamp"`
 
-	changeJSON json.RawMessage `json:"-"`
+	deletedWorkspace string          `json:"-"`
+	changeJSON       json.RawMessage `json:"-"`
+}
+
+// DeletedFromWorkspace reports whether the deleted database row carried this owner.
+func (e MetadataChange) DeletedFromWorkspace(workspace string) bool {
+	return e.Operation == metadataOperationDelete && workspace != "" && workspace == e.deletedWorkspace
 }
 
 type EventPayload interface {
@@ -157,6 +165,7 @@ func (e MetadataChange) ItemJSON() json.RawMessage {
 // Event is the normalized hub event emitted once and then consumed by
 // transport-specific publishers such as MQTT and WebSocket.
 type Event struct {
+	Native      bool         `json:"-"`
 	Kind        EventKind    `json:"kind"`
 	Scope       EventScope   `json:"scope"`
 	EventTime   time.Time    `json:"event_time"`
@@ -184,7 +193,7 @@ func Decode[T any](event Event) (T, error) {
 type EventBus struct {
 	mu          sync.RWMutex
 	nextID      int
-	subscribers map[int]*eventSubscriber
+	subscribers map[int]*eventSubscription
 	stats       *RuntimeStats
 }
 
@@ -198,35 +207,75 @@ type eventSubscriber struct {
 	done         chan struct{}
 	flushSignal  chan struct{}
 	mu           sync.Mutex
-	pending      map[string]Event
+	closed       bool
+	version      uint64
+	pending      map[string]pendingEvent
 	pendingOrder []string
+}
+
+type eventSubscription struct {
+	name   EventSubscriber
+	shards []*eventSubscriber
+	shard  func(Event) int
+}
+
+// EventSubscriber identifies a transport in event bus diagnostics.
+type EventSubscriber string
+
+const (
+	// EventSubscriberMQTT identifies the MQTT bridge.
+	EventSubscriberMQTT EventSubscriber = "mqtt"
+	// EventSubscriberWebSocket identifies the WebSocket gateway.
+	EventSubscriberWebSocket EventSubscriber = "websocket"
+)
+
+type pendingEvent struct {
+	event   Event
+	version uint64
 }
 
 // NewEventBus constructs an EventBus.
 func NewEventBus() *EventBus {
-	return &EventBus{subscribers: map[int]*eventSubscriber{}, stats: newRuntimeStats()}
+	return &EventBus{subscribers: map[int]*eventSubscription{}, stats: newRuntimeStats()}
 }
 
 // Subscribe registers a buffered event subscriber.
 func (b *EventBus) Subscribe(buffer int) (<-chan Event, func()) {
+	channels, unsubscribe := b.SubscribeSharded("other", buffer, 1, nil)
+	return channels[0], unsubscribe
+}
+
+// SubscribeSharded registers independent buffers for a transport. The shard
+// function chooses a channel by its index. It is optional for a single shard.
+func (b *EventBus) SubscribeSharded(name EventSubscriber, buffer, count int, shard func(Event) int) ([]<-chan Event, func()) {
+	if name != EventSubscriberMQTT && name != EventSubscriberWebSocket {
+		name = "other"
+	}
 	if buffer <= 0 {
 		buffer = 1
 	}
-	sub := newEventSubscriber(buffer)
+	sub := &eventSubscription{name: name, shards: make([]*eventSubscriber, count), shard: shard}
+	channels := make([]<-chan Event, count)
+	for i := range count {
+		sub.shards[i] = newEventSubscriber(buffer)
+		channels[i] = sub.shards[i].ch
+	}
 	b.mu.Lock()
 	id := b.nextID
 	b.nextID++
 	b.subscribers[id] = sub
-	b.mu.Unlock()
 	if b.stats != nil {
 		b.stats.SetEventBusSubscribers(int64(len(b.subscribers)))
 	}
+	b.mu.Unlock()
 
-	return sub.ch, func() {
+	return channels, func() {
 		b.mu.Lock()
 		if existing, ok := b.subscribers[id]; ok {
 			delete(b.subscribers, id)
-			existing.close()
+			for _, shard := range existing.shards {
+				shard.close()
+			}
 		}
 		if b.stats != nil {
 			b.stats.SetEventBusSubscribers(int64(len(b.subscribers)))
@@ -255,7 +304,7 @@ func (b *EventBus) EmitBatch(events []Event) {
 	}
 	start := time.Now()
 	b.mu.RLock()
-	subs := make([]*eventSubscriber, 0, len(b.subscribers))
+	subs := make([]*eventSubscription, 0, len(b.subscribers))
 	for _, sub := range b.subscribers {
 		subs = append(subs, sub)
 	}
@@ -263,8 +312,12 @@ func (b *EventBus) EmitBatch(events []Event) {
 
 	for _, event := range events {
 		for _, sub := range subs {
-			if !sub.deliver(event) && b.stats != nil {
-				b.stats.RecordEventBusDrop(event)
+			shard := 0
+			if sub.shard != nil {
+				shard = sub.shard(event)
+			}
+			if !sub.shards[shard].deliver(event) && b.stats != nil {
+				b.stats.RecordEventBusDrop(event, sub.name)
 			}
 		}
 	}
@@ -280,86 +333,66 @@ func newEventSubscriber(buffer int) *eventSubscriber {
 		ch:          make(chan Event, buffer),
 		done:        make(chan struct{}),
 		flushSignal: make(chan struct{}, subscriberFlushSignalBuffer),
-		pending:     make(map[string]Event),
+		pending:     make(map[string]pendingEvent),
 	}
 	go sub.flushLoop()
 	return sub
 }
 
 func (s *eventSubscriber) close() {
-	close(s.done)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.closed = true
+		close(s.done)
+	}
 }
 
 func (s *eventSubscriber) deliver(event Event) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
 	key, coalescible := eventCoalescingKey(event)
-	if coalescible {
-		s.mu.Lock()
-		if _, exists := s.pending[key]; exists {
-			s.pending[key] = event
-			s.mu.Unlock()
-			s.signalFlush()
-			return true
-		}
-		hasBacklog := len(s.pendingOrder) > 0
-		s.mu.Unlock()
-		if hasBacklog {
-			return s.enqueuePending(key, event)
-		}
+	if coalescible && len(s.pendingOrder) > 0 {
+		return s.enqueuePendingLocked(key, event)
 	}
 
 	select {
-	case <-s.done:
-		return false
 	case s.ch <- event:
-		if coalescible {
-			s.clearPending(key)
-		}
 		return true
 	default:
 		if !coalescible {
 			return false
 		}
-		return s.enqueuePending(key, event)
+		return s.enqueuePendingLocked(key, event)
 	}
 }
 
-func (s *eventSubscriber) enqueuePending(key string, event Event) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.pending[key]; exists {
-		s.pending[key] = event
-		s.signalFlushLocked()
-		return true
+func (s *eventSubscriber) enqueuePendingLocked(key string, event Event) bool {
+	if _, exists := s.pending[key]; !exists {
+		if len(s.pendingOrder) >= subscriberPendingLimit {
+			return false
+		}
+		s.pendingOrder = append(s.pendingOrder, key)
 	}
-	if len(s.pendingOrder) >= subscriberPendingLimit {
-		return false
-	}
-	s.pending[key] = event
-	s.pendingOrder = append(s.pendingOrder, key)
+	s.version++
+	s.pending[key] = pendingEvent{event: event, version: s.version}
 	s.signalFlushLocked()
 	return true
 }
 
-func (s *eventSubscriber) clearPending(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.pending[key]; !exists {
-		return
-	}
-	delete(s.pending, key)
-	for i, pendingKey := range s.pendingOrder {
-		if pendingKey == key {
-			s.pendingOrder = append(s.pendingOrder[:i], s.pendingOrder[i+1:]...)
-			return
-		}
-	}
-}
-
 func (s *eventSubscriber) flushLoop() {
+	defer func() {
+		// Synchronize channel closure with deliver's direct send path.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		close(s.ch)
+	}()
 	for {
 		select {
 		case <-s.done:
-			close(s.ch)
 			return
 		case <-s.flushSignal:
 			s.flushPending()
@@ -376,15 +409,15 @@ func (s *eventSubscriber) flushPending() {
 		select {
 		case <-s.done:
 			return
-		case s.ch <- event:
-			s.removePending(key)
-		default:
-			return
+		case s.ch <- event.event:
+			s.removePending(key, event.version)
+		case <-s.flushSignal:
+			// Refresh the pending value while waiting for the reader to catch up.
 		}
 	}
 }
 
-func (s *eventSubscriber) peekPending() (string, Event, bool) {
+func (s *eventSubscriber) peekPending() (string, pendingEvent, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for len(s.pendingOrder) > 0 {
@@ -395,12 +428,16 @@ func (s *eventSubscriber) peekPending() (string, Event, bool) {
 		}
 		s.pendingOrder = s.pendingOrder[1:]
 	}
-	return "", Event{}, false
+	return "", pendingEvent{}, false
 }
 
-func (s *eventSubscriber) removePending(key string) {
+func (s *eventSubscriber) removePending(key string, version uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.pending[key].version != version {
+		// A newer value arrived while the previous value was being sent.
+		return
+	}
 	delete(s.pending, key)
 	if len(s.pendingOrder) == 0 {
 		return
@@ -415,12 +452,6 @@ func (s *eventSubscriber) removePending(key string) {
 			return
 		}
 	}
-}
-
-func (s *eventSubscriber) signalFlush() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.signalFlushLocked()
 }
 
 func (s *eventSubscriber) signalFlushLocked() {

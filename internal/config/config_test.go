@@ -1,9 +1,36 @@
 package config
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
+
+func TestTrustedMQTTProvidersRequireExactWorkspaceBindings(t *testing.T) {
+	t.Parallel()
+	for _, list := range []string{"workspace-a, workspace-b", "+", "#", "workspace/a", "a\x00b", "workspace-a,", "workspace-a,workspace-a"} {
+		t.Run(list, func(t *testing.T) {
+			settings := map[string]string{
+				"AUTH_MODE":                       "static",
+				"AUTH_STATIC_PUBLIC_KEYS":         "key",
+				"AUTH_SCOPE_BINDINGS_FILE":        "bindings.json",
+				"AUTH_ISSUER":                     "https://identity.example.com",
+				"MQTT_TRUSTED_LOCATION_PROVIDERS": list,
+			}
+			cfg, err := configFromMap(settings)
+			if list == "workspace-a, workspace-b" {
+				if err != nil || !slices.Equal(cfg.MQTTTrustedLocationProviders, []string{"workspace-a", "workspace-b"}) {
+					t.Fatalf("expected the configured MQTT providers: %v, %v", cfg.MQTTTrustedLocationProviders, err)
+				}
+				delete(settings, "AUTH_SCOPE_BINDINGS_FILE")
+				_, err = configFromMap(settings)
+			}
+			if err == nil {
+				t.Fatal("accepted unsafe MQTT provider configuration")
+			}
+		})
+	}
+}
 
 func configFromMap(values map[string]string) (Config, error) {
 	return fromLookupEnv(func(key string) (string, bool) {
@@ -63,9 +90,7 @@ func TestDefaults(t *testing.T) {
 	if cfg.CollisionsEnabled {
 		t.Fatal("expected collisions to default to disabled")
 	}
-	if cfg.CollisionDefaultRadiusMeters != 0.5 {
-		t.Fatalf("unexpected collision default radius: %v", cfg.CollisionDefaultRadiusMeters)
-	}
+
 	if cfg.KalmanFilterEnabled {
 		t.Fatal("expected kalman filter to default to disabled")
 	}
@@ -102,6 +127,42 @@ func TestEnabledAuthRequiresPermissionsFile(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected validation error")
+	}
+}
+
+func TestScopeBindingsConfigRequiresEnabledJWTWithIssuerAndAudience(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "valid"},
+		{name: "auth disabled", key: "AUTH_ENABLED", value: "false"},
+		{name: "no JWT mode", key: "AUTH_MODE", value: "none"},
+		{name: "missing issuer", key: "AUTH_ISSUER"},
+		{name: "missing audience", key: "AUTH_AUDIENCE"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			settings := map[string]string{
+				"AUTH_MODE":                "static",
+				"AUTH_STATIC_PUBLIC_KEYS":  "key",
+				"AUTH_SCOPE_BINDINGS_FILE": "bindings.json",
+				"AUTH_ISSUER":              "https://identity.example.com",
+				"AUTH_AUDIENCE":            "hub",
+			}
+			if tt.key != "" {
+				settings[tt.key] = tt.value
+				if _, err := configFromMap(settings); err == nil {
+					t.Fatal("expected validation error")
+				}
+				return
+			}
+			cfg, err := configFromMap(settings)
+			if err != nil || cfg.Auth.ScopeBindingsFile != "bindings.json" {
+				t.Fatalf("unexpected scope configuration: %q, %v", cfg.Auth.ScopeBindingsFile, err)
+			}
+		})
 	}
 }
 
@@ -198,18 +259,6 @@ func TestPprofRatesMustBeNonNegative(t *testing.T) {
 	}
 }
 
-func TestCollisionDefaultRadiusMustBePositive(t *testing.T) {
-	t.Parallel()
-
-	_, err := configFromMap(map[string]string{
-		"AUTH_MODE":                       "none",
-		"COLLISION_DEFAULT_RADIUS_METERS": "0",
-	})
-	if err == nil {
-		t.Fatal("expected validation error")
-	}
-}
-
 func TestKalmanLocationMaxPointsMustExceedOne(t *testing.T) {
 	t.Parallel()
 
@@ -270,5 +319,23 @@ func TestInvalidHubIDFailsValidation(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected validation error")
+	}
+}
+
+func TestMQTTHandlerLimits(t *testing.T) {
+	cfg, err := configFromMap(map[string]string{"AUTH_MODE": "none"})
+	if err != nil || cfg.MQTTHandlerWorkers != 4 || cfg.MQTTHandlerBuffer != 1024 {
+		t.Fatalf("unexpected MQTT defaults: workers=%d buffer=%d err=%v", cfg.MQTTHandlerWorkers, cfg.MQTTHandlerBuffer, err)
+	}
+	cfg, err = configFromMap(map[string]string{"AUTH_MODE": "none", "MQTT_HANDLER_WORKERS": "2", "MQTT_HANDLER_BUFFER": "16"})
+	if err != nil || cfg.MQTTHandlerWorkers != 2 || cfg.MQTTHandlerBuffer != 16 {
+		t.Fatal("MQTT handler overrides not applied")
+	}
+	for _, key := range []string{"MQTT_HANDLER_WORKERS", "MQTT_HANDLER_BUFFER"} {
+		for _, value := range []string{"0", "-1"} {
+			if _, err := configFromMap(map[string]string{"AUTH_MODE": "none", key: value}); err == nil {
+				t.Fatalf("accepted %s=%s", key, value)
+			}
+		}
 	}
 }

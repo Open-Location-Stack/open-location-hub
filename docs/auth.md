@@ -13,7 +13,19 @@ The same token verifier is also used for the OMLOX WebSocket surface, but WebSoc
 
 ## OIDC and JWKS
 
-For `oidc` mode, the hub loads issuer metadata from `AUTH_ISSUER`, discovers the provider JWKS endpoint, and verifies JWT signatures and standard claims. Provider metadata and verifier state are cached and refreshed according to `AUTH_OIDC_REFRESH_TTL` instead of being reloaded on every request.
+The Hub starts without contacting the identity provider or remote key server.
+In `oidc` mode, the first token verification loads metadata for `AUTH_ISSUER`
+and fetches the published signing keys. `static` mode fetches any configured
+remote JWKS URL on demand. In `hybrid` mode, the Hub tries configured PEM keys
+before it attempts to load remote keys.
+
+A request requiring a key the Hub has yet to load can wait up to
+`AUTH_HTTP_TIMEOUT` for the shared fetch. The Hub rejects the token if it still
+cannot verify it. Later requests can retry. A failed refresh has a five-second
+retry delay. Once the Hub has a signing key, it can verify tokens with that key
+while refreshing the JWKS after `AUTH_OIDC_REFRESH_TTL`. A failed refresh keeps
+the last fetched keys. Token expiry, issuer, audience and signature checks
+continue to apply.
 
 Relevant settings:
 
@@ -23,6 +35,77 @@ Relevant settings:
 - `AUTH_CLOCK_SKEW`
 - `AUTH_HTTP_TIMEOUT`
 - `AUTH_OIDC_REFRESH_TTL`
+
+## Trusted FORMATION identities
+
+Set `AUTH_SCOPE_BINDINGS_FILE` to opt in to an operator-managed map from each
+verified JWT issuer and subject to a FORMATION workspace or Hub operator. The
+Hub requires an enabled JWT mode, `AUTH_ISSUER`, and `AUTH_AUDIENCE`. Mount the
+JSON file as read-only and restart the Hub when the bindings change.
+
+```json
+[
+  {"issuer": "https://identity.example.com", "subject": "agent-a", "workspace_id": "workspace-a"},
+  {"issuer": "https://identity.example.com", "subject": "hub-operator", "operator": true}
+]
+```
+
+Every entry must use the configured issuer and an exact subject from a signed
+token. Each issuer and subject pair may appear once. A workspace identity's
+provider ID is its workspace ID. Hub operators require an explicit entry and
+the same operation permissions as other identities. The Hub rejects a missing,
+empty, or invalid bindings file during startup. Leave the setting unset to
+disable identity binding.
+
+Set `geometry_revision_reader` on a dedicated Agent's workspace binding and
+grant its role the exact geometry commit readback route. See
+[geometry commit receipts](provider-isolation.md#geometry-commit-receipts).
+
+REST requests and WebSocket messages use the same binding check after JWT
+verification. A verified identity without a binding receives HTTP 403 or the
+corresponding WebSocket authorization error. The bindings file defines the
+workspace, provider, and operator scope independently of routing claims and
+request bodies.
+
+Provider metadata and current-location routes apply both route permissions
+and the verified workspace binding. A tenant can create its exact provider ID.
+Provider lists, summaries, sensors, and latest-location reads and deletes use
+the provider row owned by that workspace. A tenant's collection delete applies
+only to its provider. Operators retain installation-wide access where their
+route permissions allow it.
+
+Existing providers stay unowned after the schema upgrade. An operator must
+explicitly adopt the verified provider row before the matching tenant can use
+it. For a reviewed adoption, set the provider row's `workspace_id` to its exact
+`id` in PostgreSQL while the row is still unowned. Provider payload properties
+carry no authorization. Ownership remains recorded after the provider is
+deleted.
+
+Related-resource results and Kafka processing have separate scope checks.
+
+A workspace-bound caller submits locations for its bound provider and names
+one owned trackable assigned to that provider per observation. Proximity
+payloads lack a trackable ID and receive HTTP 400. The Hub checks every
+effective provider ID before looking up metadata or accepting any observation.
+REST single-provider writes use the path ID, which replaces the ID in the
+body. An out-of-scope provider rejects the entire write with HTTP 403 or
+WebSocket error `10004`.
+
+A workspace-bound caller creates trackables under that workspace and can
+query, edit, or delete its own trackables. Lists, summaries, and derived motion
+reads use that same owner. Trackable assignments can contain only the
+workspace's provider. Legacy unowned trackables need explicit ownership
+assignment before a scoped caller can access them.
+
+A workspace-bound WebSocket subscription uses the verified workspace and the
+access token's expiration time. The Hub rejects explicit resource filters
+outside that workspace and checks ownership before projecting or queuing
+events. Subscribe with a fresh token to resume live delivery after expiration.
+The Hub suppresses metadata deletes with no trusted former owner. A workspace
+collision subscription receives Kafka decisions stamped for that workspace
+when the provider and both participants still belong to it. Explicit collision
+object and projection zone filters are subject to the same ownership checks.
+Topic permissions still apply.
 
 ## Authorization Model
 
@@ -101,6 +184,11 @@ dedicated `rpc` section per role:
 
 This means a role can be allowed to reach the RPC endpoint path but still be
 blocked from invoking a specific method.
+
+A caller with a trusted workspace binding can discover and invoke the Hub's
+local `com.omlox.ping` and `com.omlox.identify` diagnostics when its RPC role
+allows them. MQTT-discovered handlers and `com.omlox.core.xcmd` require an
+installation operator binding on a shared Hub. The same role rules still apply.
 
 WebSocket policy entries are evaluated separately from REST route permissions. They use a dedicated `websocket` section per role:
 

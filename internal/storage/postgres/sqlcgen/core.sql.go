@@ -12,16 +12,17 @@ import (
 )
 
 const createFence = `-- name: CreateFence :one
-INSERT INTO fences (id, name, foreign_id, payload)
-VALUES ($1, $2, $3, $4)
-RETURNING id, name, foreign_id, payload, created_at, updated_at
+INSERT INTO fences (id, name, foreign_id, payload, workspace_id)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, name, foreign_id, payload, created_at, updated_at, workspace_id, zone_ref
 `
 
 type CreateFenceParams struct {
-	ID        pgtype.UUID
-	Name      pgtype.Text
-	ForeignID pgtype.Text
-	Payload   []byte
+	ID          pgtype.UUID
+	Name        pgtype.Text
+	ForeignID   pgtype.Text
+	Payload     []byte
+	WorkspaceID pgtype.Text
 }
 
 func (q *Queries) CreateFence(ctx context.Context, arg CreateFenceParams) (Fence, error) {
@@ -30,6 +31,7 @@ func (q *Queries) CreateFence(ctx context.Context, arg CreateFenceParams) (Fence
 		arg.Name,
 		arg.ForeignID,
 		arg.Payload,
+		arg.WorkspaceID,
 	)
 	var i Fence
 	err := row.Scan(
@@ -39,21 +41,24 @@ func (q *Queries) CreateFence(ctx context.Context, arg CreateFenceParams) (Fence
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
+		&i.ZoneRef,
 	)
 	return i, err
 }
 
 const createProvider = `-- name: CreateProvider :one
-INSERT INTO providers (id, type, name, payload)
-VALUES ($1, $2, $3, $4)
-RETURNING id, type, name, payload, created_at, updated_at
+INSERT INTO providers (id, type, name, payload, workspace_id)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, type, name, payload, created_at, updated_at, workspace_id
 `
 
 type CreateProviderParams struct {
-	ID      string
-	Type    string
-	Name    pgtype.Text
-	Payload []byte
+	ID          string
+	Type        string
+	Name        pgtype.Text
+	Payload     []byte
+	WorkspaceID pgtype.Text
 }
 
 func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) (Provider, error) {
@@ -62,6 +67,7 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 		arg.Type,
 		arg.Name,
 		arg.Payload,
+		arg.WorkspaceID,
 	)
 	var i Provider
 	err := row.Scan(
@@ -71,21 +77,23 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
 	)
 	return i, err
 }
 
 const createTrackable = `-- name: CreateTrackable :one
-INSERT INTO trackables (id, type, name, payload)
-VALUES ($1, $2, $3, $4)
-RETURNING id, type, name, payload, created_at, updated_at
+INSERT INTO trackables (id, type, name, payload, workspace_id)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, type, name, payload, created_at, updated_at, workspace_id
 `
 
 type CreateTrackableParams struct {
-	ID      pgtype.UUID
-	Type    string
-	Name    pgtype.Text
-	Payload []byte
+	ID          pgtype.UUID
+	Type        string
+	Name        pgtype.Text
+	Payload     []byte
+	WorkspaceID pgtype.Text
 }
 
 func (q *Queries) CreateTrackable(ctx context.Context, arg CreateTrackableParams) (Trackable, error) {
@@ -94,6 +102,7 @@ func (q *Queries) CreateTrackable(ctx context.Context, arg CreateTrackableParams
 		arg.Type,
 		arg.Name,
 		arg.Payload,
+		arg.WorkspaceID,
 	)
 	var i Trackable
 	err := row.Scan(
@@ -103,21 +112,23 @@ func (q *Queries) CreateTrackable(ctx context.Context, arg CreateTrackableParams
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
 	)
 	return i, err
 }
 
 const createZone = `-- name: CreateZone :one
-INSERT INTO zones (id, type, foreign_id, payload)
-VALUES ($1, $2, $3, $4)
-RETURNING id, type, foreign_id, payload, created_at, updated_at
+INSERT INTO zones (id, type, foreign_id, payload, workspace_id)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, type, foreign_id, payload, created_at, updated_at, workspace_id
 `
 
 type CreateZoneParams struct {
-	ID        pgtype.UUID
-	Type      string
-	ForeignID pgtype.Text
-	Payload   []byte
+	ID          pgtype.UUID
+	Type        string
+	ForeignID   pgtype.Text
+	Payload     []byte
+	WorkspaceID pgtype.Text
 }
 
 func (q *Queries) CreateZone(ctx context.Context, arg CreateZoneParams) (Zone, error) {
@@ -126,6 +137,7 @@ func (q *Queries) CreateZone(ctx context.Context, arg CreateZoneParams) (Zone, e
 		arg.Type,
 		arg.ForeignID,
 		arg.Payload,
+		arg.WorkspaceID,
 	)
 	var i Zone
 	err := row.Scan(
@@ -135,64 +147,78 @@ func (q *Queries) CreateZone(ctx context.Context, arg CreateZoneParams) (Zone, e
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
 	)
 	return i, err
 }
 
-const deleteFence = `-- name: DeleteFence :execrows
+const deleteFence = `-- name: DeleteFence :one
 DELETE FROM fences
 WHERE id = $1
+RETURNING workspace_id
 `
 
-func (q *Queries) DeleteFence(ctx context.Context, id pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteFence, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteFence(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteFence, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
-const deleteProvider = `-- name: DeleteProvider :execrows
+const deleteProvider = `-- name: DeleteProvider :one
 DELETE FROM providers
 WHERE id = $1
+RETURNING workspace_id
 `
 
-func (q *Queries) DeleteProvider(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteProvider, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteProvider(ctx context.Context, id string) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteProvider, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
-const deleteTrackable = `-- name: DeleteTrackable :execrows
+const deleteTrackable = `-- name: DeleteTrackable :one
 DELETE FROM trackables
 WHERE id = $1
+RETURNING workspace_id
 `
 
-func (q *Queries) DeleteTrackable(ctx context.Context, id pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteTrackable, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteTrackable(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteTrackable, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
-const deleteZone = `-- name: DeleteZone :execrows
-DELETE FROM zones
-WHERE id = $1
+const deleteWorkspaceProvider = `-- name: DeleteWorkspaceProvider :one
+DELETE FROM providers
+WHERE id = $1 AND workspace_id = $1
+RETURNING workspace_id
 `
 
-func (q *Queries) DeleteZone(ctx context.Context, id pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteZone, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteWorkspaceProvider(ctx context.Context, id string) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteWorkspaceProvider, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
+}
+
+const deleteZone = `-- name: DeleteZone :one
+DELETE FROM zones
+WHERE id = $1
+RETURNING workspace_id
+`
+
+func (q *Queries) DeleteZone(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, deleteZone, id)
+	var workspace_id pgtype.Text
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
 const getFence = `-- name: GetFence :one
-SELECT id, name, foreign_id, payload, created_at, updated_at
+SELECT id, name, foreign_id, payload, created_at, updated_at, workspace_id, zone_ref
 FROM fences
 WHERE id = $1
 `
@@ -207,12 +233,14 @@ func (q *Queries) GetFence(ctx context.Context, id pgtype.UUID) (Fence, error) {
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
+		&i.ZoneRef,
 	)
 	return i, err
 }
 
 const getProvider = `-- name: GetProvider :one
-SELECT id, type, name, payload, created_at, updated_at
+SELECT id, type, name, payload, created_at, updated_at, workspace_id
 FROM providers
 WHERE id = $1
 `
@@ -227,12 +255,13 @@ func (q *Queries) GetProvider(ctx context.Context, id string) (Provider, error) 
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
 	)
 	return i, err
 }
 
 const getTrackable = `-- name: GetTrackable :one
-SELECT id, type, name, payload, created_at, updated_at
+SELECT id, type, name, payload, created_at, updated_at, workspace_id
 FROM trackables
 WHERE id = $1
 `
@@ -247,12 +276,34 @@ func (q *Queries) GetTrackable(ctx context.Context, id pgtype.UUID) (Trackable, 
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
+	)
+	return i, err
+}
+
+const getWorkspaceProvider = `-- name: GetWorkspaceProvider :one
+SELECT id, type, name, payload, created_at, updated_at, workspace_id
+FROM providers
+WHERE id = $1 AND workspace_id = $1
+`
+
+func (q *Queries) GetWorkspaceProvider(ctx context.Context, id string) (Provider, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceProvider, id)
+	var i Provider
+	err := row.Scan(
+		&i.ID,
+		&i.Type,
+		&i.Name,
+		&i.Payload,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WorkspaceID,
 	)
 	return i, err
 }
 
 const getZone = `-- name: GetZone :one
-SELECT id, type, foreign_id, payload, created_at, updated_at
+SELECT id, type, foreign_id, payload, created_at, updated_at, workspace_id
 FROM zones
 WHERE id = $1
 `
@@ -267,12 +318,13 @@ func (q *Queries) GetZone(ctx context.Context, id pgtype.UUID) (Zone, error) {
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
 	)
 	return i, err
 }
 
 const listFences = `-- name: ListFences :many
-SELECT id, name, foreign_id, payload, created_at, updated_at
+SELECT id, name, foreign_id, payload, created_at, updated_at, workspace_id, zone_ref
 FROM fences
 ORDER BY created_at DESC
 `
@@ -293,6 +345,8 @@ func (q *Queries) ListFences(ctx context.Context) ([]Fence, error) {
 			&i.Payload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.WorkspaceID,
+			&i.ZoneRef,
 		); err != nil {
 			return nil, err
 		}
@@ -305,7 +359,7 @@ func (q *Queries) ListFences(ctx context.Context) ([]Fence, error) {
 }
 
 const listProviders = `-- name: ListProviders :many
-SELECT id, type, name, payload, created_at, updated_at
+SELECT id, type, name, payload, created_at, updated_at, workspace_id
 FROM providers
 ORDER BY created_at DESC
 `
@@ -326,6 +380,7 @@ func (q *Queries) ListProviders(ctx context.Context) ([]Provider, error) {
 			&i.Payload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.WorkspaceID,
 		); err != nil {
 			return nil, err
 		}
@@ -338,7 +393,7 @@ func (q *Queries) ListProviders(ctx context.Context) ([]Provider, error) {
 }
 
 const listTrackables = `-- name: ListTrackables :many
-SELECT id, type, name, payload, created_at, updated_at
+SELECT id, type, name, payload, created_at, updated_at, workspace_id
 FROM trackables
 ORDER BY created_at DESC
 `
@@ -359,6 +414,7 @@ func (q *Queries) ListTrackables(ctx context.Context) ([]Trackable, error) {
 			&i.Payload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.WorkspaceID,
 		); err != nil {
 			return nil, err
 		}
@@ -371,7 +427,7 @@ func (q *Queries) ListTrackables(ctx context.Context) ([]Trackable, error) {
 }
 
 const listZones = `-- name: ListZones :many
-SELECT id, type, foreign_id, payload, created_at, updated_at
+SELECT id, type, foreign_id, payload, created_at, updated_at, workspace_id
 FROM zones
 ORDER BY created_at DESC
 `
@@ -392,6 +448,7 @@ func (q *Queries) ListZones(ctx context.Context) ([]Zone, error) {
 			&i.Payload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.WorkspaceID,
 		); err != nil {
 			return nil, err
 		}
@@ -410,7 +467,7 @@ SET name = $2,
     payload = $4,
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, name, foreign_id, payload, created_at, updated_at
+RETURNING id, name, foreign_id, payload, created_at, updated_at, workspace_id, zone_ref
 `
 
 type UpdateFenceParams struct {
@@ -435,6 +492,8 @@ func (q *Queries) UpdateFence(ctx context.Context, arg UpdateFenceParams) (Fence
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
+		&i.ZoneRef,
 	)
 	return i, err
 }
@@ -446,7 +505,7 @@ SET type = $2,
     payload = $4,
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, type, name, payload, created_at, updated_at
+RETURNING id, type, name, payload, created_at, updated_at, workspace_id
 `
 
 type UpdateProviderParams struct {
@@ -471,6 +530,7 @@ func (q *Queries) UpdateProvider(ctx context.Context, arg UpdateProviderParams) 
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
 	)
 	return i, err
 }
@@ -482,7 +542,7 @@ SET type = $2,
     payload = $4,
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, type, name, payload, created_at, updated_at
+RETURNING id, type, name, payload, created_at, updated_at, workspace_id
 `
 
 type UpdateTrackableParams struct {
@@ -507,6 +567,44 @@ func (q *Queries) UpdateTrackable(ctx context.Context, arg UpdateTrackableParams
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
+	)
+	return i, err
+}
+
+const updateWorkspaceProvider = `-- name: UpdateWorkspaceProvider :one
+UPDATE providers
+SET type = $2,
+    name = $3,
+    payload = $4,
+    updated_at = NOW()
+WHERE id = $1 AND workspace_id = $1
+RETURNING id, type, name, payload, created_at, updated_at, workspace_id
+`
+
+type UpdateWorkspaceProviderParams struct {
+	ID      string
+	Type    string
+	Name    pgtype.Text
+	Payload []byte
+}
+
+func (q *Queries) UpdateWorkspaceProvider(ctx context.Context, arg UpdateWorkspaceProviderParams) (Provider, error) {
+	row := q.db.QueryRow(ctx, updateWorkspaceProvider,
+		arg.ID,
+		arg.Type,
+		arg.Name,
+		arg.Payload,
+	)
+	var i Provider
+	err := row.Scan(
+		&i.ID,
+		&i.Type,
+		&i.Name,
+		&i.Payload,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WorkspaceID,
 	)
 	return i, err
 }
@@ -518,7 +616,7 @@ SET type = $2,
     payload = $4,
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, type, foreign_id, payload, created_at, updated_at
+RETURNING id, type, foreign_id, payload, created_at, updated_at, workspace_id
 `
 
 type UpdateZoneParams struct {
@@ -543,6 +641,18 @@ func (q *Queries) UpdateZone(ctx context.Context, arg UpdateZoneParams) (Zone, e
 		&i.Payload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WorkspaceID,
 	)
 	return i, err
+}
+
+const workspaceProviderExists = `-- name: WorkspaceProviderExists :one
+SELECT EXISTS (SELECT 1 FROM providers WHERE id = $1 AND workspace_id = $1)
+`
+
+func (q *Queries) WorkspaceProviderExists(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRow(ctx, workspaceProviderExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }

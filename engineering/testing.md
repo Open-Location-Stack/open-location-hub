@@ -31,6 +31,9 @@ just check
 ```
 
 Covers config parsing/defaults, auth verification behavior, and MQTT topic mapping.
+The trusted identity binding tests verify exact issuer and subject matching,
+startup rejection of invalid manifests, and that routing claims cannot change
+the bound FORMATION workspace or operator scope.
 Covers CRS/georeferencing round trips, randomized globe-wide coordinate conversion cases, service-level publication behavior, and RPC bridge validation such as local built-in methods, aggregation behavior, and per-method authorization.
 The unit-test packages now avoid shared process-global test state so `t.Parallel()` can be used broadly, including the runtime-entry and config suites.
 
@@ -56,42 +59,40 @@ The lint stack now verifies:
 - `staticcheck`
 - `govulncheck`
 - `go mod tidy` leaves [go.mod](../go.mod) and [go.sum](../go.sum) unchanged
-- `just generate` leaves [internal/httpapi/gen/api.gen.go](../internal/httpapi/gen/api.gen.go) and [internal/storage/postgres/sqlcgen](../internal/storage/postgres/sqlcgen) unchanged
+- `just generate` leaves [REST bindings](../internal/httpapi/gen/api.gen.go), [SQL bindings](../internal/storage/postgres/sqlcgen), and [event bindings](../internal/stream/pb) unchanged
 
 ## Dependency validation
 
 CI reads Go 1.27.4 from `go.mod`. Its tool cache includes the runner architecture,
 `go.mod`, and the lowercase `justfile`, so changes to the toolchain or pinned
 bootstrap tools invalidate cached binaries. Both Go jobs use the same pins.
-The verification job also runs `just build` explicitly. SigNoz is a local demo
-service and is not part of the integration suite or its CI caches.
+The verification job also runs `just build` explicitly. The Perses dashboards,
+monitoring stack and their replay checks run separately from the Go integration suite.
 
 Run Python dependency checks with:
 
 ```bash
 just check-python
-UV_PYTHON=3.12 just check-python
 ```
 
 This checks all five `uv.lock` files against their manifests, installs the locked
 dependencies, compiles connector scripts, checks imports and GTFS protobuf
-serialization, and runs the UWB simulator tests. CI covers Python 3.12 and 3.14.
+serialization, and runs the UWB simulator, GTFS, and replay tests. Python 3.14 is
+the only supported minor version. CI and `.python-version` select its current
+stable patch, 3.14.7; manifests require `>=3.14.7,<3.15`. Update these pins together
+when adopting a newer Python release.
 After editing Python requirements, run `uv lock --project <directory>` before
 validation. Use `uv lock --upgrade --project <directory>` for a dependency refresh.
 
-The build stage uses Go 1.27.4 on Alpine 3.24, and the runtime stage also uses Alpine 3.24.
-Integration fixtures use PostgreSQL 17.11, Valkey 9.1.2, Mosquitto 2.1.2, Dex
-2.45.1, and Python 3.14.6. PostgreSQL stays on major 17 to preserve compatibility
-with existing local and deployed data directories; a major upgrade needs a
-separate data migration. The deployment collector is pinned to 0.161.0.
-SigNoz stays at 0.117.1: its 0.143.0 source tree no longer includes the
-`deploy/docker/docker-compose.yaml` consumed by the launcher. Updating it needs
-a deployment-source migration and validation of the admin/dashboard bootstrap.
+Container builds use Go 1.27.4 and Alpine 3.24 for both build and runtime stages.
+The Compose migration images and integration PROJ shim use the same Go patch.
+The local Kafka profile uses PostgreSQL 17.11, Kafka 4.3.0, Mosquitto 2.1.2
+and Dex 2.45.1. The repository pins connector Python to 3.14.7.
+The demo monitoring images are declared in
+[`deploy/observability/compose.yaml`](../deploy/observability/compose.yaml).
+Review the dashboard and datasource schema together with Perses upgrades.
 
-The September 2026 scan reports no reachable vulnerable symbols. It also reports
-[GO-2026-6443](https://pkg.go.dev/vuln/GO-2026-6443) in the imported gRPC 1.84.0
-package; the reported fix is a development version. Keep the latest stable gRPC
-release until a stable fix is available, and rerun `govulncheck` when updating it.
+Run `just lint` to check reachable dependency vulnerabilities with `govulncheck`.
 
 ## Integration tests
 Run integration tests with Docker/Testcontainers:
@@ -100,15 +101,28 @@ Run integration tests with Docker/Testcontainers:
 just test-int
 ```
 
-The suite boots Postgres, Valkey, and Mosquitto containers and performs migration smoke checks.
-If Docker is unavailable, tests should skip.
-The integration harness now retries migration startup briefly so hosted CI runners tolerate transient Postgres readiness and connection-reset races during container boot.
-The Docker-backed integration tests now use unique per-test image references for Dockerfile builds so `t.Parallel()` can run without sharing `latest`-tag image state across tests.
-The shared hub application image is now built once per integration test process and reused across scenarios so full-suite parallel runs do not overwhelm local Docker VMs with redundant identical builds.
+The integration suite uses containerized PostgreSQL, Mosquitto and Dex to
+verify migrations, auth, projection, REST ingest and public protocol behavior.
+The tests skip if Docker is unavailable.
 
-The auth end-to-end suite also boots Dex, fetches a bearer token over the token endpoint, and proves that the hub accepts or rejects requests with `401` and `403` as expected.
-The CRS end-to-end suite uses Mosquitto-backed publication checks to verify that local and WGS84 topics carry true derived variants and that unavailable derived topics are suppressed.
-The integration suite now also includes shared-hub scenario coverage for high-traffic paths: concurrent REST location publishers with simultaneous MQTT and WebSocket subscribers, mixed REST and MQTT ingest against one running hub instance, and a ten-object movement scenario that traverses multiple arranged geofences while asserting both trackable-motion updates and fence entry/exit accuracy.
+Run the [Alder Pump Works smoke test](../local-hub/README.md#local-formation-integration)
+to check durable UWB and GPS ingest, default WGS84 motion delivery,
+floor-specific fence transitions and a live fence edit. For load and recovery, run the
+[airport functional profile](../connectors/replay/benchmarks/opensky-germany-2026-04-08/README.md#functional-profile)
+on fresh topics. Verify that the Ingress Location Processor catches up.
+Count committed observations, asset inputs and estimates, then compare fence
+and collision transitions with the WebSocket observer. Transaction markers
+also occupy offsets. Use a `read_committed` consumer to count records.
+
+To exercise the configuration relay, commit one transaction that changes
+multiple resources, roll back another, and commit a second revision.
+Verify both published revisions, bundle digests and committed changes in
+Kafka. Check event retention independently per topic and verify compaction
+on the state topics.
+
+The geofence routing test presents a motion estimate at revision 57 to a
+watcher still at revision 54. It checks that routing times out before
+evaluation, then uses the updated geometry once revision 57 is available.
 
 ## Notes
 
@@ -122,3 +136,28 @@ The integration suite now also includes shared-hub scenario coverage for high-tr
 - GitHub Actions Ubuntu runners also need native PROJ packages before `just lint`, `just check`, or `just build`; the CI workflow installs `pkg-config`, `libproj-dev`, and `proj-data` explicitly.
 - direct `go test` or `go build` runs should export `PKG_CONFIG="$PWD/tools/bin/pkg-config"` if `pkg-config` is not already available globally.
 - Auth setup, Dex fixtures, and permission examples are documented in [docs/auth.md](../docs/auth.md).
+
+## OMLOX behavior and processor recovery
+
+`just test-unit` covers locating-rule selection, out-of-order observations,
+projection, MQTT and WebSocket delivery queues and the fence and collision
+state machines. The shared-provider regression checks independent trackable
+locations after direct ingest and silent replay of committed observations. For
+protocol changes, verify the sibling CLI's HTTP methods,
+query parameters and 204 handling. Record live vendor interoperability
+separately from local replays and adapter tests.
+
+`TestKafkaProcessorsCommitTrailingTransactionMarkers` starts a single-node
+Kafka broker in Testcontainers. It checks control-only commits, truncates a
+caught-up partition through its trailing marker, and verifies that the router
+and estimator resume with the existing estimate sequence. It also checks that
+truncating unseen domain data stops the router. To reuse an already available
+Kafka image in an isolated Docker context, set `HUB_TEST_KAFKA_IMAGE`. By default
+the test uses the same Kafka version as the local Compose profile.
+
+For Kafka processor changes, use the functional profile to check recovery
+of active memberships, contacts and deadlines. Include floor and height
+separation, a large jump outside candidate range and sample expiry. Verify
+that restarting a worker preserves committed sequences and emits any pending
+transition once. For collision recovery, use one processor with every input
+partition for the selected site.

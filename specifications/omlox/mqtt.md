@@ -74,6 +74,10 @@ Behavior:
 Payload:
 - `Location`
 
+The Hub accepts one location or a JSON array. Every item's `provider_id`
+must exactly match the actual topic's provider level. A mismatch rejects the
+entire publication before processing.
+
 #### `/omlox/json/location_updates/local/{provider_id}`
 
 Hub-generated output only.
@@ -121,8 +125,20 @@ Behavior:
 Payload:
 - `Proximity`
 
+The Hub accepts one proximity or a JSON array. Every item's `source` and
+`provider_id` must exactly match the two levels in the actual topic. A mismatch
+rejects the entire publication before processing.
+
 Operational note from the PDF:
 - a hub that handles all zones may subscribe broadly to `/omlox/json/proximity_updates/#`
+
+In a Hub with trusted workspace bindings, the operator can enable exact MQTT
+location topics through `MQTT_TRUSTED_LOCATION_PROVIDERS`. The broker must
+authenticate partners and restrict each partner to publishing on its granted
+topic. The Hub derives workspace authority from that operator configuration.
+Scoped ingress applies the same trackable and zone checks as REST and
+WebSocket. Scoped proximity ingest is unavailable because its payload cannot
+identify a trackable. See [trusted MQTT location ingress](../../docs/configuration.md#trusted-mqtt-location-ingress).
 
 ### Fence events
 
@@ -381,14 +397,33 @@ The repository MQTT surface covers:
 - topic hierarchy rooted at `/omlox/...`
 - location ingest and processed location publication
 - proximity ingest and derived location publication
-- fence event fan-out to all applicable topics
+- trackable fence transitions from the configured geofence topic, with fan-out to applicable MQTT topics
 - trackable motion publication in WGS84 and local coordinates when possible
-- collision event publication in WGS84
+- collision event publication in WGS84 from the configured tracking area
 - RPC method announcements, request handling topics, and response topics
 - support for OMLOX reserved RPC parameters and error codes
 
-Current limitation:
-- the hub publishes retained availability announcements for hub-owned RPC methods but does not enforce MQTT v5 message expiry because the current client layer does not expose that broker feature cleanly
+The client uses MQTT 5. Retained RPC availability announcements carry a
+120-second Message Expiry Interval. The registry also expires external handlers
+using the remaining broker-supplied lifetime, or 120 seconds when absent.
+
+Inbound handlers run in a bounded worker pool configured by
+`MQTT_HANDLER_WORKERS` (default 4) and `MQTT_HANDLER_BUFFER` (default 1024).
+The broker callback never waits for queue space because handlers can publish
+responses that need the receive loop to process acknowledgments. Saturation drops
+new messages with a runtime metric and throttled warning, including RPC discovery
+or responses using the same queue. MQTT QoS 1 does not guarantee application
+processing after such a drop; callers may time out and availability may expire.
+The gateway appends validated location and proximity observations to Kafka.
+The producer-facing MQTT acknowledgement confirms broker receipt. It carries
+no Hub commit status.
+
+The gateway publishes committed stream outputs with `MQTT_PUBLISH_WORKERS` (default 16) with a
+bounded queue per worker. A worker waits for each QoS 1 acknowledgment before
+publishing the next message. The hub sends locations in order for each provider
+and source, and motions in order for each trackable. Different sources on the
+same provider topic can be interleaved. With multiple workers, a separate worker
+handles fence and collision events.
 
 ## Reference implementation notes
 

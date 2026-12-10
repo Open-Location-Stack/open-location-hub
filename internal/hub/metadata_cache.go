@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/dhconnelly/rtreego"
 	"github.com/formation-res/open-location-hub/internal/httpapi/gen"
 	"github.com/formation-res/open-location-hub/internal/storage/postgres/sqlcgen"
+	"github.com/formation-res/open-location-hub/internal/transform"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
@@ -31,8 +33,11 @@ type metadataSnapshot struct {
 	fencesByID             map[string]gen.Fence
 	fenceSignatures        map[string]string
 	fenceIndexes           map[string]*fenceSpatialIndex
+	worldFencesByID        map[string]gen.Fence
+	worldFenceIndexes      map[string]*fenceSpatialIndex
 	trackables             []gen.Trackable
 	trackablesByID         map[string]gen.Trackable
+	maxTrackableRadius     float64
 	trackablesByProviderID map[string][]gen.Trackable
 	trackableSignatures    map[string]string
 	providers              []gen.LocationProvider
@@ -46,11 +51,6 @@ const (
 	fenceIndexMaxEntries = 32
 )
 
-type fenceSpatialIndex struct {
-	tree    *rtreego.Rtree
-	entries map[string]indexedFence
-}
-
 type indexedFence struct {
 	fence gen.Fence
 	rect  rtreego.Rect
@@ -63,6 +63,7 @@ func (f indexedFence) Bounds() rtreego.Rect {
 // MetadataCache keeps an immutable in-memory metadata snapshot used by the
 // ingest and eventing hot path.
 type MetadataCache struct {
+	writeMu  sync.Mutex
 	mu       sync.RWMutex
 	queries  sqlcgen.Querier
 	snapshot metadataSnapshot
@@ -110,7 +111,7 @@ func loadZones(ctx context.Context, queries sqlcgen.Querier) ([]zoneRecord, erro
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, zoneRecord{Zone: item, Signature: payloadSignature(row.Payload)})
+		out = append(out, zoneRecord{Zone: item, Signature: payloadSignature(row.Payload), Owned: row.WorkspaceID.Valid})
 	}
 	return out, nil
 }
@@ -166,6 +167,7 @@ func loadProviders(ctx context.Context, queries sqlcgen.Querier) ([]providerReco
 type zoneRecord struct {
 	Zone      gen.Zone
 	Signature string
+	Owned     bool
 }
 
 type fenceRecord struct {
@@ -205,7 +207,7 @@ func newMetadataSnapshot(zones []zoneRecord, fences []fenceRecord, trackables []
 		item := record.Zone
 		snapshot.zones = append(snapshot.zones, item)
 		snapshot.zonesByID[item.Id.String()] = item
-		if item.ForeignId != nil && *item.ForeignId != "" {
+		if !record.Owned && item.ForeignId != nil && *item.ForeignId != "" {
 			snapshot.zonesByForeignID[*item.ForeignId] = item
 		}
 		snapshot.zoneSignatures[item.Id.String()] = record.Signature
@@ -220,9 +222,8 @@ func newMetadataSnapshot(zones []zoneRecord, fences []fenceRecord, trackables []
 		item := record.Trackable
 		snapshot.trackables = append(snapshot.trackables, item)
 		snapshot.trackablesByID[item.Id.String()] = item
-		for _, providerID := range stringSliceValue(item.LocationProviders) {
-			snapshot.trackablesByProviderID[providerID] = append(snapshot.trackablesByProviderID[providerID], item)
-		}
+		snapshot.maxTrackableRadius = math.Max(snapshot.maxTrackableRadius, trackableRadius(item))
+		indexTrackableProviders(snapshot.trackablesByProviderID, item)
 		snapshot.trackableSignatures[item.Id.String()] = record.Signature
 	}
 	for _, record := range providers {
@@ -232,7 +233,37 @@ func newMetadataSnapshot(zones []zoneRecord, fences []fenceRecord, trackables []
 		snapshot.providerSignatures[item.Id] = record.Signature
 	}
 	snapshot.fenceIndexes = buildFenceIndexes(snapshot.fences)
+	snapshot.buildWorldFenceIndexes()
 	return snapshot
+}
+
+// Rebuild transformed geometry only when metadata changes. Fences in different
+// local zones then share a geographic index without per-observation scans.
+func (s *metadataSnapshot) buildWorldFenceIndexes() {
+	s.worldFencesByID = make(map[string]gen.Fence, len(s.fences))
+	projector := s.fenceProjector()
+	for _, fence := range s.fences {
+		projected, err := projector.ProjectFence(context.Background(), fence, "EPSG:4326", "")
+		if err != nil {
+			continue
+		}
+		s.worldFencesByID[fence.Id.String()] = projected
+	}
+	s.rebuildWorldFenceIndex()
+}
+
+func (s *metadataSnapshot) fenceProjector() *Service {
+	return &Service{metadata: &MetadataCache{snapshot: *s}, transformCache: transform.NewCache(), crsTransformer: transform.NewCRSTransformer()}
+}
+
+func (s *metadataSnapshot) rebuildWorldFenceIndex() {
+	world := make([]gen.Fence, 0, len(s.worldFencesByID))
+	for _, fence := range s.fences {
+		if projected, ok := s.worldFencesByID[fence.Id.String()]; ok {
+			world = append(world, projected)
+		}
+	}
+	s.worldFenceIndexes = buildFenceIndexes(world)
 }
 
 func payloadSignature(payload []byte) string {
@@ -244,6 +275,13 @@ func (c *MetadataCache) current() metadataSnapshot {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.snapshot
+}
+
+// Writers serialize preparation; readers only wait for the snapshot swap.
+func (c *MetadataCache) publish(next metadataSnapshot) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.snapshot = next
 }
 
 func (c *MetadataCache) ListZones() []gen.Zone {
@@ -272,13 +310,10 @@ func (c *MetadataCache) ZoneByID(id string) (gen.Zone, bool) {
 	return item, ok
 }
 
+// ZoneBySource resolves canonical UUIDs and the foreign IDs visible in this snapshot.
 func (c *MetadataCache) ZoneBySource(source string) (gen.Zone, bool) {
 	snapshot := c.current()
-	if item, ok := snapshot.zonesByID[source]; ok {
-		return item, true
-	}
-	item, ok := snapshot.zonesByForeignID[source]
-	return item, ok
+	return snapshot.zoneBySource(source)
 }
 
 func (c *MetadataCache) FenceByID(id string) (gen.Fence, bool) {
@@ -310,10 +345,11 @@ func (c *MetadataCache) ProviderByID(id string) (gen.LocationProvider, bool) {
 	return item, ok
 }
 
-func (c *MetadataCache) UpsertZone(item gen.Zone, signature string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.snapshot
+// UpsertZone updates the canonical zone and indexes its alias only for legacy unowned metadata.
+func (c *MetadataCache) UpsertZone(item gen.Zone, signature string, owned bool) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	next := c.current()
 	next.zones = upsertByZoneID(next.zones, item)
 	next.zonesByID = cloneZoneMap(next.zonesByID)
 	next.zonesByForeignID = cloneZoneMap(next.zonesByForeignID)
@@ -324,18 +360,19 @@ func (c *MetadataCache) UpsertZone(item gen.Zone, signature string) {
 			delete(next.zonesByForeignID, key)
 		}
 	}
-	if item.ForeignId != nil && *item.ForeignId != "" {
+	if !owned && item.ForeignId != nil && *item.ForeignId != "" {
 		next.zonesByForeignID[*item.ForeignId] = item
 	}
 	next.zoneSignatures[item.Id.String()] = signature
 	next.fenceIndexes = buildFenceIndexes(next.fences)
-	c.snapshot = next
+	next.buildWorldFenceIndexes()
+	c.publish(next)
 }
 
 func (c *MetadataCache) DeleteZone(id openapi_types.UUID) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.snapshot
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	next := c.current()
 	next.zones = removeZoneByID(next.zones, id)
 	next.zonesByID = cloneZoneMap(next.zonesByID)
 	next.zonesByForeignID = cloneZoneMap(next.zonesByForeignID)
@@ -348,40 +385,52 @@ func (c *MetadataCache) DeleteZone(id openapi_types.UUID) {
 	}
 	delete(next.zoneSignatures, id.String())
 	next.fenceIndexes = buildFenceIndexes(next.fences)
-	c.snapshot = next
+	next.buildWorldFenceIndexes()
+	c.publish(next)
 }
 
 func (c *MetadataCache) UpsertFence(item gen.Fence, signature string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.snapshot
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	next := c.current()
 	next.fences = upsertByFenceID(next.fences, item)
 	next.fencesByID = cloneFenceMap(next.fencesByID)
 	next.fenceSignatures = cloneStringMap(next.fenceSignatures)
 	next.fencesByID[item.Id.String()] = item
 	next.fenceSignatures[item.Id.String()] = signature
 	next.fenceIndexes = buildFenceIndexes(next.fences)
-	c.snapshot = next
+	next.worldFencesByID = cloneFenceMap(next.worldFencesByID)
+	if projected, err := next.fenceProjector().ProjectFence(context.Background(), item, "EPSG:4326", ""); err == nil {
+		next.worldFencesByID[item.Id.String()] = projected
+	} else {
+		delete(next.worldFencesByID, item.Id.String())
+	}
+	next.rebuildWorldFenceIndex()
+	c.publish(next)
 }
 
 func (c *MetadataCache) DeleteFence(id openapi_types.UUID) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.snapshot
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	next := c.current()
 	next.fences = removeFenceByID(next.fences, id)
 	next.fencesByID = cloneFenceMap(next.fencesByID)
 	next.fenceSignatures = cloneStringMap(next.fenceSignatures)
 	delete(next.fencesByID, id.String())
 	delete(next.fenceSignatures, id.String())
 	next.fenceIndexes = buildFenceIndexes(next.fences)
-	c.snapshot = next
+	next.worldFencesByID = cloneFenceMap(next.worldFencesByID)
+	delete(next.worldFencesByID, id.String())
+	next.rebuildWorldFenceIndex()
+	c.publish(next)
 }
 
 func (c *MetadataCache) UpsertTrackable(item gen.Trackable, signature string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.snapshot
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	next := c.current()
 	next.trackables = upsertByTrackableID(next.trackables, item)
+	next.maxTrackableRadius = largestTrackableRadius(next.trackables)
 	next.trackablesByID = cloneTrackableMap(next.trackablesByID)
 	next.trackablesByProviderID = cloneTrackableSliceMap(next.trackablesByProviderID)
 	next.trackableSignatures = cloneStringMap(next.trackableSignatures)
@@ -392,18 +441,17 @@ func (c *MetadataCache) UpsertTrackable(item gen.Trackable, signature string) {
 			delete(next.trackablesByProviderID, providerID)
 		}
 	}
-	for _, providerID := range stringSliceValue(item.LocationProviders) {
-		next.trackablesByProviderID[providerID] = append(next.trackablesByProviderID[providerID], item)
-	}
+	indexTrackableProviders(next.trackablesByProviderID, item)
 	next.trackableSignatures[item.Id.String()] = signature
-	c.snapshot = next
+	c.publish(next)
 }
 
 func (c *MetadataCache) DeleteTrackable(id openapi_types.UUID) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.snapshot
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	next := c.current()
 	next.trackables = removeTrackableByID(next.trackables, id)
+	next.maxTrackableRadius = largestTrackableRadius(next.trackables)
 	next.trackablesByID = cloneTrackableMap(next.trackablesByID)
 	next.trackablesByProviderID = cloneTrackableSliceMap(next.trackablesByProviderID)
 	next.trackableSignatures = cloneStringMap(next.trackableSignatures)
@@ -415,42 +463,42 @@ func (c *MetadataCache) DeleteTrackable(id openapi_types.UUID) {
 		}
 	}
 	delete(next.trackableSignatures, id.String())
-	c.snapshot = next
+	c.publish(next)
 }
 
 func (c *MetadataCache) UpsertProvider(item gen.LocationProvider, signature string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.snapshot
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	next := c.current()
 	next.providers = upsertByProviderID(next.providers, item)
 	next.providersByID = cloneProviderMap(next.providersByID)
 	next.providerSignatures = cloneStringMap(next.providerSignatures)
 	next.providersByID[item.Id] = item
 	next.providerSignatures[item.Id] = signature
-	c.snapshot = next
+	c.publish(next)
 }
 
 func (c *MetadataCache) DeleteProvider(id string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.snapshot
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	next := c.current()
 	next.providers = removeProviderByID(next.providers, id)
 	next.providersByID = cloneProviderMap(next.providersByID)
 	next.providerSignatures = cloneStringMap(next.providerSignatures)
 	delete(next.providersByID, id)
 	delete(next.providerSignatures, id)
-	c.snapshot = next
+	c.publish(next)
 }
 
 func (c *MetadataCache) Reconcile(ctx context.Context, now time.Time) ([]MetadataChange, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	next, err := loadMetadataSnapshot(ctx, c.queries)
 	if err != nil {
 		return nil, err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	changes := diffMetadataSnapshots(c.snapshot, next, now)
-	c.snapshot = next
+	changes := diffMetadataSnapshots(c.current(), next, now)
+	c.publish(next)
 	return changes, nil
 }
 
@@ -603,20 +651,19 @@ func buildFenceIndexes(fences []gen.Fence) map[string]*fenceSpatialIndex {
 		}
 		index := indexes[scopeKey]
 		if index == nil {
-			index = &fenceSpatialIndex{
-				tree:    rtreego.NewTree(fenceIndexDimensions, fenceIndexMinEntries, fenceIndexMaxEntries),
-				entries: make(map[string]indexedFence),
-			}
+			index = newFenceSpatialIndex(scopeKey)
 			indexes[scopeKey] = index
 		}
-		entry := indexedFence{fence: fence, rect: rect}
-		index.entries[fence.Id.String()] = entry
-		index.tree.Insert(entry)
+		index.insert(indexedFence{fence: fence, rect: rect})
 	}
 	return indexes
 }
 
 func (s metadataSnapshot) fenceCandidates(location gen.Location) ([]gen.Fence, error) {
+	return s.fenceCandidatesWithRadius(location, 0)
+}
+
+func (s metadataSnapshot) fenceCandidatesWithRadius(location gen.Location, radius float64) ([]gen.Fence, error) {
 	scopeKey, ok, err := s.locationFenceScopeKey(location)
 	if err != nil {
 		return nil, err
@@ -625,19 +672,48 @@ func (s metadataSnapshot) fenceCandidates(location gen.Location) ([]gen.Fence, e
 		return nil, nil
 	}
 	index := s.fenceIndexes[scopeKey]
-	if index == nil || index.tree == nil {
+	if index == nil {
 		return nil, nil
 	}
 	point, err := point2D(location.Position)
 	if err != nil {
 		return nil, nil
 	}
-	results := index.tree.SearchIntersect(rtreego.Point{point[0], point[1]}.ToRect(0))
+	dx, dy := collisionMetersToCoordinateOffsets(locationCRS(location), point, radius)
+	// The R-tree uses strict rectangle intersection. Expand by one ULP so
+	// a single touching point remains a candidate as required by section 9.3.
+	minX, minY := math.Nextafter(point[0]-dx, math.Inf(-1)), math.Nextafter(point[1]-dy, math.Inf(-1))
+	maxX, maxY := math.Nextafter(point[0]+dx, math.Inf(1)), math.Nextafter(point[1]+dy, math.Inf(1))
+	query, err := rtreego.NewRect(rtreego.Point{minX, minY}, []float64{maxX - minX, maxY - minY})
+	if err != nil {
+		return nil, err
+	}
+	results := index.search(query)
+	var seen map[string]bool
+	if scopeKey == "crs:EPSG:4326" {
+		for _, shift := range []float64{-360, 360} {
+			if (shift < 0 && maxX > 180) || (shift > 0 && minX < -180) {
+				wrapped, err := rtreego.NewRect(rtreego.Point{minX + shift, minY}, []float64{maxX - minX, maxY - minY})
+				if err != nil {
+					return nil, err
+				}
+				results = append(results, index.search(wrapped)...)
+				seen = make(map[string]bool)
+			}
+		}
+	}
 	fences := make([]gen.Fence, 0, len(results))
 	for _, spatial := range results {
 		entry, ok := spatial.(indexedFence)
 		if !ok {
 			continue
+		}
+		if seen != nil {
+			id := entry.fence.Id.String()
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
 		}
 		if !fenceMatchesFloor(entry.fence, location) {
 			continue
@@ -650,26 +726,27 @@ func (s metadataSnapshot) fenceCandidates(location gen.Location) ([]gen.Fence, e
 func (s metadataSnapshot) locationFenceScopeKey(location gen.Location) (string, bool, error) {
 	crs := strings.TrimSpace(locationCRS(location))
 	if crs == "" {
-		zone, ok := s.zonesByID[location.Source]
-		if !ok {
-			zone, ok = s.zonesByForeignID[location.Source]
-		}
-		if ok {
+		if zone, ok := s.zoneBySource(location.Source); ok {
 			return fmt.Sprintf("local:%s", zone.Id.String()), true, nil
 		}
 		return "crs:EPSG:4326", true, nil
 	}
 	if crs == "local" {
-		zone, ok := s.zonesByID[location.Source]
-		if !ok {
-			zone, ok = s.zonesByForeignID[location.Source]
-		}
+		zone, ok := s.zoneBySource(location.Source)
 		if !ok {
 			return "", false, nil
 		}
 		return fmt.Sprintf("local:%s", zone.Id.String()), true, nil
 	}
 	return "crs:" + crs, true, nil
+}
+
+func (s metadataSnapshot) zoneBySource(source string) (gen.Zone, bool) {
+	if zone, ok := s.zonesByID[source]; ok {
+		return zone, true
+	}
+	zone, ok := s.zonesByForeignID[source]
+	return zone, ok
 }
 
 func fenceScopeKey(fence gen.Fence) (string, bool) {
@@ -705,9 +782,17 @@ func fenceBoundingRect(fence gen.Fence) (rtreego.Rect, bool) {
 				if fence.Radius != nil {
 					radius = float64(*fence.Radius)
 				}
+				crs := stringPtrValue(fence.Crs)
+				if crs == "" {
+					crs = "EPSG:4326"
+				}
+				dx, dy := collisionMetersToCoordinateOffsets(crs, center, radius)
+				if radius == 0 {
+					return rtreego.Point{center[0], center[1]}.ToRect(0), true
+				}
 				rect, err := rtreego.NewRect(
-					rtreego.Point{center[0] - radius, center[1] - radius},
-					[]float64{radius * 2, radius * 2},
+					rtreego.Point{center[0] - dx, center[1] - dy},
+					[]float64{dx * 2, dy * 2},
 				)
 				if err != nil {
 					return rtreego.Rect{}, false
@@ -794,4 +879,15 @@ func cloneProviderMap(in map[string]gen.LocationProvider) map[string]gen.Locatio
 		out[key] = value
 	}
 	return out
+}
+
+func indexTrackableProviders(index map[string][]gen.Trackable, item gen.Trackable) {
+	seen := make(map[string]struct{}, len(stringSliceValue(item.LocationProviders)))
+	for _, id := range stringSliceValue(item.LocationProviders) {
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		index[id] = append(index[id], item)
+	}
 }

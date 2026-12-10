@@ -1,24 +1,27 @@
 # Connectors
 
-This directory contains demonstrator and integration projects that feed data
-into a locally running Open Location Hub without changing the hub itself.
+Cradle-to-grave tracking can follow the same asset from indoor UWB coverage
+to outdoor GPS. A connector maps the tracking technology available at each
+location to OMLOX observations. Keep the trackable ID stable across sources
+so the Hub can select among their observations.
 
-If you are new to the repository and want to run the hub on your laptop first,
-start with [`local-hub/README.md`](local-hub/README.md)
-before coming back to these connector examples.
+Connectors run independently of the Hub. Use REST to register providers,
+trackables and geometry. Publish observations through
+[WebSocket](../docs/connectors-websocket.md) or
+[MQTT](../docs/connectors-mqtt.md). The gateway validates input and commits
+accepted batches to Kafka. Hub processors derive motion and transitions for
+live delivery and [downstream Kafka consumers](../specifications/events/README.md).
 
-Connector projects in this repository:
+Start the gateway and processors with the [local setup](../local-hub/README.md)
+before running a connector.
 
-- stay environment-driven and runnable outside the hub process
-- document their upstream data sources and any source-specific limitations
-- use the hub's existing OMLOX interfaces instead of private integration paths
-- keep bootstrap utilities and runtime connectors in the same project when they
-  depend on the same upstream metadata
-- reuse the shared local runtime under [`local-hub/`](local-hub) when they need a local demo stack
+Keep connector configuration in the environment and document the upstream
+source and its limits. Keep metadata setup with the connector when both use
+the same upstream source.
 
-Available connector demos:
-
-- [`connectors/gtfs`](gtfs): GTFS-RT vehicle updates and station fence bootstrap
-- [`connectors/opensky`](opensky): OpenSky aircraft positions with airport-sector fences
-- [`connectors/replay`](replay): diagnostic NDJSON trace replay with timestamp correction, acceleration, and interpolation
-- [`connectors/uwb_sim`](uwb_sim): mock 3-floor UWB building simulator with georeferenced floorplan assets and WGS84 location ingest
+| Connector | What it provides |
+| --- | --- |
+| [GTFS-RT](gtfs/README.md) | Vehicle positions over WebSocket or MQTT, plus station fence setup |
+| [OpenSky](opensky/README.md) | Aircraft positions over WebSocket and airport-sector fences |
+| [Replay](replay/README.md) | Recorded NDJSON traces with configurable pacing and synthetic interpolation |
+| [UWB simulator](uwb_sim/README.md) | Moving trackables and georeferenced floorplans for a three-floor building |

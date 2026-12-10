@@ -12,6 +12,7 @@ This repository implements an OpenAPI-first OMLOX-compatible Open Location Hub i
 - Avoid introducing `RTLS` or `open-rtls` as the default public-facing naming for documentation, APIs, examples, or operator-visible identifiers unless an external standard, compatibility requirement, or isolated legacy integration requires it.
 - Treat OMLOX PDFs and the normative OpenAPI/companion spec docs as the source of truth before borrowing behavior from reference implementations.
 - Keep implementation-facing docs aligned with the code in the same change when behavior, workflows, or runtime knobs change.
+- Evaluate spatial pipeline changes against [End-to-end scaling](engineering/spatial-streaming-plan.md#end-to-end-scaling). Record partition ownership, the durable acknowledgement, resource bounds, and the behavior during dependency failure.
 
 ## Required Workflow
 For implementation-affecting changes to code, OpenAPI, generated artifacts, schemas, SQL, or runtime configuration:

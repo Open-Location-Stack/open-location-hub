@@ -1,55 +1,73 @@
 # Open Location Hub
 
-Open Location Hub is an OpenAPI-first Go implementation of an OMLOX-ready location hub. It provides OMLOX `/v2` REST resources, OMLOX companion MQTT and WebSocket surfaces, and hub-mediated RPC control-plane support for location-driven integrations.
+Open Location Hub is cloud-native tracking middleware for operations that span
+devices, sites and regions. The goal is cradle-to-grave tracking of absolutely
+everything, everywhere, at any time, with whatever tracking technology is at
+your disposal. Coverage and update frequency depend on the observations the
+connected providers can supply.
 
-The hub is vendor-neutral and environment-driven. It runs with Postgres, MQTT, and JWT-based access control, and it follows a contract-first workflow with the normative REST contract in [specifications/openapi/omlox-hub.v0.yaml](specifications/openapi/omlox-hub.v0.yaml).
+Providers plug in through OMLOX or a connector. Applications consume the
+same event contract as tracking technologies and sites change.
 
-Key capabilities:
-- OMLOX `/v2` REST resources and ingestion endpoints
-- OMLOX WebSocket companion surface
-- OMLOX MQTT companion surface
-- OMLOX RPC control-plane support through the hub
-- companion `olh` CLI for REST, WebSocket, and RPC operations
-- JWT auth modes: `oidc`, `static`, and `hybrid`
-- RBAC and ownership-aware authorization
-- Dockerized local runtime for Postgres, Mosquitto, Dex, and the hub
-- Local starter stack with optional SigNoz observability
-- `just` workflows for bootstrap, code generation, validation, and compose operations
-- Unit tests and Testcontainers-based integration coverage
-- Connector demonstrators under [`connectors/`](connectors)
+A warehouse can feed local UWB coordinates to the Hub while its fleet supplies
+GPS positions. The Hub produces live positions, motion estimates, and events
+such as entry into a warehouse zone. Applications can use the same event
+contract for both feeds and keep their own maps, history, and business rules.
 
-## Omlox
+The Hub is written in Go and implements the OMLOX Hub 2.0.0 protocol baseline
+(August 2023). The gateway validates and authorizes REST, MQTT, and WebSocket
+traffic. Kafka carries committed observations to workers that estimate
+motion and evaluate spatial rules. PostgreSQL holds the Hub catalog and
+workspace ownership. The companion `olh` CLI exercises REST and WebSocket
+operations and the Hub-mediated RPC control plane. The
+[OpenAPI contract](specifications/openapi/omlox-hub.v0.yaml) defines REST behavior.
+
+Run the same processing stages on one server for a local integration or
+replicate gateway and worker workloads independently on Kubernetes. Motion
+and geofencing scale across trackable partitions. Optional collision
+processing assigns a tracking area to one owner so the same contact does not
+run on two workers. See the [runtime architecture](docs/architecture.md) and
+[scaling design](engineering/spatial-streaming-plan.md) for sizing and ordering.
+
+- [Integrate a provider](docs/connectors.md) with REST, MQTT, or WebSocket, or
+  try the examples under [`connectors/`](connectors).
+- [Consume events](specifications/events/README.md) from committed Kafka
+  topics for application projections or use the live MQTT and WebSocket APIs.
+- [Configure access](docs/auth.md) with OIDC, static JWT keys, or hybrid mode
+  and scope roles to workspace-owned resources.
+- [Deploy on Kubernetes](deploy/kubernetes/README.md) with managed or existing
+  PostgreSQL and Kafka. [Monitor the Hub](deploy/observability/README.md) with
+  OpenTelemetry, Prometheus, and Perses.
+
+## OMLOX
 
 This project is an independent implementation. It is not affiliated with or certified by PROFIBUS Nutzerorganisation e.V. or PROFIBUS & PROFINET International unless stated otherwise. `omlox` is a trademark of PROFIBUS Nutzerorganisation e.V. The official omlox specifications remain subject to PI/PNO license terms.
 
 ## Quickstart
-1. `cp .env.example .env`
-2. `just bootstrap`
-3. `just generate`
-4. `just compose-up`
-5. `just run`
 
-If you want the easiest way to explore the hub locally, start with
-[docs/getting-started.md](docs/getting-started.md) and
-[local-hub/README.md](local-hub/README.md). That path brings up a local hub,
-Dex, Mosquitto, Postgres, and an optional SigNoz-backed observability stack for
-laptop development.
+Follow the [local Kafka setup](local-hub/README.md) to start the gateway,
+location processors and geofence processing. The
+[getting started guide](docs/getting-started.md) covers client access.
+
+The local stack supplies PostgreSQL, Kafka, Mosquitto, and Dex. Use the `just`
+workflows below for build, generation and validation. The repository includes
+unit tests and Docker-backed integration tests.
 
 ## Build Dependencies
 
 The hub uses native CRS transformation support via PROJ, so local builds need Go 1.27.4 or newer and PROJ development libraries.
 
 macOS with Homebrew:
-- `brew install just pkgconf proj`
+- `brew install just pkgconf proj protobuf`
 - the repository `just` workflows use the repo-local `tools/bin/pkg-config` shim when `pkg-config` is not available on the shell path
 
 Debian/Ubuntu:
 - `sudo apt-get update`
-- `sudo apt-get install -y golang-go just build-essential pkg-config libproj-dev proj-data`
+- `sudo apt-get install -y golang-go just build-essential pkg-config libproj-dev proj-data protobuf-compiler`
 
 Notes:
 - `just bootstrap` installs the pinned Go code generators and analysis tools used by this repository
-- Python demos require Python 3.12 or newer and `uv`; `just check-python` validates their locked environments
+- Python demos use Python 3.14.7 (selected by `.python-version`) and `uv`; `just check-python` validates their locked environments
 - Docker builds install the required PROJ packages inside the image
 - Linux and Docker workflows are the validated CRS execution paths in this repository
 - direct `go test` and `go build` invocations use `PKG_CONFIG="$PWD/tools/bin/pkg-config"` when `pkg-config` is not globally available
@@ -60,7 +78,6 @@ Notes:
 - `just test-race` runs the Go race detector across the repository's testable packages
 - `just check` runs formatting, lint, tests, and build
 - `just test-int` runs integration tests with Docker
-- `just compose-logs` tails compose services
 
 ## CLI
 
@@ -98,35 +115,11 @@ olh locations stream
 olh rpc available
 ```
 
-## Docker Images
+## Deployment
 
-Open Location Hub images are available on Docker Hub as [`tryformation/openlocationhub`](https://hub.docker.com/r/tryformation/openlocationhub).
-
-As of 2026-06-11, the published tags include `0.1.8` and `latest`, and
-`latest` points to the current release image.
-
-Pull the current release explicitly with:
-
-```bash
-docker pull tryformation/openlocationhub:0.1.8
-```
-
-Or follow the moving release tag with:
-
-```bash
-docker pull tryformation/openlocationhub:latest
-```
-
-If you want the supporting local services from this repository as well:
-
-- use `just compose-up` for the basic local stack from [`docker-compose.yml`](docker-compose.yml), which brings up the hub, Postgres, Mosquitto, and Dex
-- use `just local-hub-up` for the local demo stack in [`local-hub/README.md`](local-hub/README.md), which adds SigNoz, ClickHouse, and the OpenTelemetry collector around the hub runtime
-
-For the full set of environment variables and runtime options, see [`docs/configuration.md`](docs/configuration.md). For local setup walkthroughs, see [`docs/getting-started.md`](docs/getting-started.md) and [`local-hub/README.md`](local-hub/README.md).
-
-For a server-oriented Docker Compose deployment bundle with local Postgres,
-Mosquitto, OIDC auth, and an OpenTelemetry collector forwarding to host
-Elasticsearch, see [`deploy/hetzner/README.md`](deploy/hetzner/README.md).
+The [Kubernetes guide](deploy/kubernetes/README.md) covers the Hub workloads,
+image reference, and PostgreSQL and Kafka provisioning. The
+[configuration reference](docs/configuration.md) lists the runtime settings.
 
 ## Software Docs
 - [docs/getting-started.md](docs/getting-started.md)
@@ -136,6 +129,7 @@ Elasticsearch, see [`deploy/hetzner/README.md`](deploy/hetzner/README.md).
 - [docs/auth.md](docs/auth.md)
 - [docs/rpc.md](docs/rpc.md)
 - [docs/connectors.md](docs/connectors.md)
+- [OMLOX integration behavior](docs/omlox-0.2-integration-compatibility.md)
 - [docs/connectors-websocket.md](docs/connectors-websocket.md)
 - [docs/connectors-mqtt.md](docs/connectors-mqtt.md)
 

@@ -49,6 +49,7 @@ services:
       POSTGRES_URL: "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-openrtls}?sslmode=disable"
       MQTT_BROKER_URL: "tcp://mosquitto:1883"
       AUTH_MODE: "oidc"
+      HUB_EXPLICIT_TRACKABLE_PROVIDERS: "${HUB_EXPLICIT_TRACKABLE_PROVIDERS:-}"
       AUTH_ISSUER: "http://dex:5556/dex"
       AUTH_AUDIENCE: "open-location-cli"
       AUTH_ROLES_CLAIM: "email"

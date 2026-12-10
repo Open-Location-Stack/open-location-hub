@@ -26,6 +26,7 @@ type DropSample struct {
 	FenceID     string    `json:"fence_id,omitempty"`
 	Source      string    `json:"source,omitempty"`
 	Topic       string    `json:"topic,omitempty"`
+	Subscriber  string    `json:"subscriber,omitempty"`
 }
 
 // RuntimeStats tracks hot-path overload conditions so callers can distinguish
@@ -34,6 +35,7 @@ type RuntimeStats struct {
 	eventBusDrops          atomic.Uint64
 	nativeQueueDrops       atomic.Uint64
 	decisionQueueDrops     atomic.Uint64
+	collisionQueueDrops    atomic.Uint64
 	websocketOutboundDrops atomic.Uint64
 	nativeQueueDepth       atomic.Int64
 	decisionQueueDepth     atomic.Int64
@@ -49,6 +51,7 @@ type RuntimeStatsSnapshot struct {
 	EventBusDrops          uint64       `json:"event_bus_drops"`
 	NativeQueueDrops       uint64       `json:"native_queue_drops"`
 	DecisionQueueDrops     uint64       `json:"decision_queue_drops"`
+	CollisionQueueDrops    uint64       `json:"collision_queue_drops"`
 	WebSocketOutboundDrops uint64       `json:"websocket_outbound_drops"`
 	NativeQueueDepth       int64        `json:"native_queue_depth"`
 	DecisionQueueDepth     int64        `json:"decision_queue_depth"`
@@ -73,6 +76,7 @@ func (s *RuntimeStats) Snapshot() RuntimeStatsSnapshot {
 		EventBusDrops:          s.eventBusDrops.Load(),
 		NativeQueueDrops:       s.nativeQueueDrops.Load(),
 		DecisionQueueDrops:     s.decisionQueueDrops.Load(),
+		CollisionQueueDrops:    s.collisionQueueDrops.Load(),
 		WebSocketOutboundDrops: s.websocketOutboundDrops.Load(),
 		NativeQueueDepth:       s.nativeQueueDepth.Load(),
 		DecisionQueueDepth:     s.decisionQueueDepth.Load(),
@@ -160,7 +164,8 @@ func (s *RuntimeStats) AddWebSocketOutboundDepth(delta int64) int64 {
 	return s.websocketOutboundDepth.Add(delta)
 }
 
-func (s *RuntimeStats) RecordEventBusDrop(event Event) uint64 {
+// RecordEventBusDrop records an event rejected by a subscriber buffer.
+func (s *RuntimeStats) RecordEventBusDrop(event Event, subscriber EventSubscriber) uint64 {
 	const (
 		stage  = "event_bus"
 		reason = "subscriber_channel_full"
@@ -176,8 +181,9 @@ func (s *RuntimeStats) RecordEventBusDrop(event Event) uint64 {
 		ProviderID:  event.ProviderID,
 		TrackableID: event.TrackableID,
 		FenceID:     event.FenceID,
+		Subscriber:  string(subscriber),
 	})
-	observability.Global().RecordRuntimeDrop(context.Background(), stage, reason)
+	observability.Global().RecordRuntimeDrop(context.Background(), stage, reason, string(subscriber))
 	return total
 }
 
@@ -217,6 +223,20 @@ func (s *RuntimeStats) RecordDecisionQueueDrop(work derivedLocationWork, depth i
 	})
 	observability.Global().RecordRuntimeDrop(context.Background(), stage, reason)
 	return total
+}
+
+// recordCollisionQueueDrop counts one dropped collision work batch.
+func (s *RuntimeStats) recordCollisionQueueDrop(trackableID string, depth int64) {
+	if s == nil {
+		return
+	}
+	const stage, reason = "collision_queue", "queue_full"
+	total := s.collisionQueueDrops.Add(1)
+	s.recordDrop(DropSample{
+		Stage: stage, Reason: reason, Total: total, RecordedAt: time.Now().UTC(),
+		QueueDepth: depth, TrackableID: trackableID,
+	})
+	observability.Global().RecordRuntimeDrop(context.Background(), stage, reason)
 }
 
 func (s *RuntimeStats) RecordWebSocketOutboundDrop(topic string, depth int64) uint64 {

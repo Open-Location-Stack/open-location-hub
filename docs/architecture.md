@@ -1,71 +1,249 @@
 # Architecture
 
-## Layers
-- `cmd/hub`: process bootstrap and wiring
-- `internal/config`: environment-driven configuration
-- `internal/httpapi`: API surface and handlers
-- `internal/ws`: OMLOX WebSocket wrapper protocol, subscriptions, and fan-out
-- `internal/storage/postgres`: durable store
-- `internal/mqtt`: MQTT topic mapping and broker integration
-- `internal/auth`: token verification middleware
-- `internal/rpc`: local-method dispatch, MQTT RPC bridging, announcements, and aggregation
-- `internal/hub`: shared CRUD, ingest, derived event generation, collision evaluation, and internal event bus emission
+Open Location Hub connects tracking systems to the applications that use their
+data. The same gateway can accept indoor UWB coordinates from a site and GPS
+positions from a fleet. It validates each observation with its provider, source,
+and coordinate frame. Separate workers estimate motion, evaluate spatial rules,
+and checkpoint their progress. Horizontal scaling follows the ownership and
+ordering needs of each stage.
 
-## Metadata And Hot State
-- Postgres is the durable source of truth for hub metadata, zones, fences, trackables, and location providers.
-- The runtime resolves the singleton hub metadata row before the service starts so one stable `hub_id` and label are available for startup validation, internal event provenance, and identify responses.
-- The hub loads those resources into an immutable in-memory metadata snapshot before it accepts traffic.
-- Successful CRUD writes update Postgres first, then update the in-memory snapshot, invalidate any affected derived metadata such as zone transforms, and emit a `metadata_changes` bus event.
-- A background reconcile loop reloads durable metadata periodically and emits the same `metadata_changes` notifications when it detects out-of-band create, update, or delete drift.
-- Decision-critical ingest state is kept in process memory:
-  - dedup windows
-  - latest provider-source locations
-  - latest trackable locations and active motion state used for collision work
-  - optional per-trackable Kalman filter state and retained samples
-- proximity hysteresis state
-  - fence membership state, including transient exit-tolerance and exit-delay bookkeeping
-  - collision pair state
+## Integration boundaries
 
-## Event Fan-Out
-1. REST, MQTT, or WebSocket ingest enters the shared hub service.
-2. The hub validates, normalizes, deduplicates, and updates in-memory transient state on the ingest path.
-3. A buffered native-publication stage emits native location and motion events without blocking ingest on downstream fan-out.
-4. A second buffered decision stage applies optional per-trackable Kalman normalization before alternate-CRS publication, geofence evaluation, and collision preparation.
-5. Decision work is sharded by provider/source so one hot stream does not serialize the entire derived path, while updates for the same stream stay ordered on the same worker.
-6. The sharded decision workers drain queued locations in bounded batches before processing them so bursty ingest spends less time on per-item queue churn.
-7. When Kalman publication throttling is enabled, the decision stage may suppress some derived location and trackable-motion events while still running geofence and collision work on every accepted normalized point.
-8. Collision evaluation runs as its own downstream stage fed from the decision output so pairwise collision work does not block the rest of the derived path.
-9. Collision work evaluates normalized WGS84 motions only; streams without a safe WGS84 representation do not enter collision evaluation.
-10. MQTT and WebSocket consume the resulting internal event stream and publish transport-specific payloads in batches.
-11. When any non-critical queue fills, the hub drops newer work on that path rather than backpressuring raw ingest.
+```mermaid
+flowchart TD
+    Provider[Tracking providers and connectors] --> Gateway[OMLOX gateway]
+    Gateway --> Observations[Committed Kafka observations]
+    Observations --> Processor[Ingress and motion processors]
+    Processor --> Estimates[Motion estimates]
+    Estimates --> Rules[Geofence processor]
+    Estimates --> Collision[Optional collision processor]
+    Rules --> Events[Fence transitions]
+    Collision --> Contacts[Contact transitions]
+    Observations --> Live[Hub live MQTT and WebSocket delivery]
+    Estimates --> Live
+    Events --> Live
+    Contacts --> Live
+    Estimates --> App[Application projections and history]
+    Events --> App
+    Catalog[(PostgreSQL catalog)] --> Relay[Configuration relay]
+    Relay --> Revisions[Committed Kafka revisions]
+    Revisions -.-> Processor
+    Revisions -.-> Rules
+    Revisions -.-> Collision
+```
 
-Implications:
-- ingest logic is shared across REST, MQTT, and WebSocket
-- MQTT is no longer the only downstream publication path
-- the internal event seam decouples downstream publication from MQTT-specific topics
-- location ingest latency is protected from slower transport fan-out, geofence work, or collision work
-- the decision-stage queue is the insertion point for optional filtered or smoothed track processing before fence/collision decisions
-- when Kalman filtering is enabled, derived `location` and `trackable_motion` publication can be rate-limited independently from decision logic so high-frequency UWB-style updates still drive fencing and collision checks
-- collision evaluation remains WGS84-only so downstream collision payloads stay in one coordinate space
-- lagging internal subscribers coalesce hot `location` and `trackable_motion` events to the latest value per object instead of dropping them immediately, while discrete fence/collision/metadata edges remain non-coalesced
-- WebSocket fan-out coalesces multiple internal events into fewer wrapper messages and drops outbound payloads for slow subscribers instead of tearing the connection down immediately
-- hub-issued UUIDs for REST-managed resources, derived fence/collision events, and RPC caller IDs now use UUIDv7 so emitted identifiers are time-sortable
-- internal hub events carry the persisted `origin_hub_id` so downstream transports preserve source provenance
-- fence exits are still driven by accepted location updates, but the decision path now applies per-fence/provider/trackable tolerance bands and exit debounce before emitting `region_exit`
+- **Provider and connector.** Convert readings to location or proximity
+  observations. The producer names the provider and source and supplies a
+  coordinate reference system and available timestamps. See [Connectors](connectors.md).
+- **Hub.** The gateway serves OMLOX REST, MQTT and WebSocket. Kafka carries
+  committed observations, estimates, transitions, and compacted checkpoints.
+  PostgreSQL stores the Hub identity, catalog, and workspace ownership.
+- **Application.** Build current state, durable history, and business workflows
+  from committed events. A FORMATION projector reads motion estimates and fence
+  transitions from Kafka, correlates them by ID and revision, and handles object
+  placement, Insights, and UI delivery in FORMATION. The Hub also serves its own
+  live subscriptions for clients observing the current stream. See the
+  [Kafka event contract](../specifications/events/README.md).
 
-## Observability Boundaries
-- `internal/observability` owns OpenTelemetry resource setup, OTLP exporters, lifecycle management, and the small internal instrumentation API used by the rest of the runtime.
-- OTLP export is collector-first: metrics, traces, and logs go to an OpenTelemetry collector such as SigNoz rather than to a hub-owned scrape endpoint.
-- Transport handlers attach ingest transport context at entry so REST, MQTT, and WebSocket traffic create one shared root ingest span shape before entering `internal/hub`.
-- The hot path records low-cardinality metrics for accepted, deduplicated, rejected, and failed ingest, queue depth and wait time, stage latency, event-bus fan-out, MQTT publish, WebSocket dispatch, RPC execution, and end-to-end processing time.
-- Child spans isolate proximity resolution, native publication, decision processing, fence evaluation, collision evaluation, metadata reconcile, auth, and runtime dependency work so slow stages can be inspected directly.
-- Asset-, provider-, zone-, and fence-centric identifiers belong on traces and structured logs only. They are intentionally excluded from normal metric labels so dashboards remain queryable under sustained ingest volume.
-- Zap remains the application logging API. When OTLP logs are enabled, the logger tees into the OpenTelemetry bridge so the same structured events still appear locally while also being exported to the collector.
-- Runtime drop counters and gauges for queue occupancy, event-bus subscribers, and WebSocket connections are exposed from `internal/hub` through observable instruments so the e2e stack can dashboard overload and degraded states without adding lock-heavy bookkeeping to the ingest path.
-- Per-drop OTLP attribution is also exported via `hub.runtime.drop_events_total{stage,reason}` so dashboards can break overload down by bounded cause labels without relying on the local debug endpoint.
-- For local troubleshooting, the hub also exposes an auth-protected `/debug/runtime/drops` endpoint that returns the current drop counters plus a bounded set of recent sampled drops with stage and object context.
-- When `PPROF_ENABLED=true`, the same auth-protected HTTP surface also exposes `/debug/pprof/*`; optional runtime mutex and block profiler rates can be enabled from env so replay benchmarks can produce direct contention evidence instead of only throughput symptoms.
-- Collision thresholds are meter-based even on the WGS84 collision path; the runtime uses a short-range planar approximation instead of geodesic math so collision checks stay cheap in the decision stage.
+Indoor and outdoor sources can represent the same trackable when the catalog ties
+them to that trackable. The estimator then sees those inputs on the same
+partition. Location messages retain their source frame. When the applied zone
+revision supplies a transform, the estimate can also carry a WGS84 position for
+applications that need to plot indoor and outdoor observations together.
+
+## Deployment shapes
+
+| Shape | How to place work |
+| --- | --- |
+| Local development or pilot | Run a gateway and one worker per required stage. The [local Kafka stack](../local-hub/README.md) exercises the same ordering and commit boundaries without needing several servers. A single broker has no broker failover. |
+| One deployment serving multiple sites | Add estimator and geofence worker replicas to spread trackable partitions. Scope providers and geometry to their workspaces. Allocate separate collision deployments when tracking areas need independent capacity. |
+| Geographically distributed operations | Run Hub deployments near the feeds and operating teams they serve. Consumers that aggregate streams keep the originating Hub, trackable, event and configuration identities. Kafka ordering is partition-local. Shared catalog ownership and synchronization across Hubs are covered in the [federation design](../engineering/federation-plan.md). |
+
+Kafka topic layout, raw source concentration, fence density, checkpoint restore
+time, and live subscriber fan-out can each limit a deployment. Scale the stage
+that shows growing lag or saturation. See the
+[spatial streaming design](../engineering/spatial-streaming-plan.md#end-to-end-scaling)
+for partition ownership, operating limits, and validation workloads.
+
+## Metadata and configuration
+
+The gateway loads the persisted Hub identity, zones, fences, trackables and
+providers from PostgreSQL before serving traffic. Successful CRUD writes
+refresh its immutable metadata snapshot. A periodic reconcile detects external
+changes and also produces live `metadata_changes` notifications. The
+configuration relay distributes database revisions to processors.
+
+### Workspace ownership in spatial processing
+
+PostgreSQL stores the workspace owner separately from the editable resource
+payload. A FORMATION workspace uses its ID as its provider ID. Owned
+trackables, zones and fences refer to the same workspace provider. The
+database checks that trackable assignments and fence zone references stay
+within that owner. Owned IDs retain their workspace binding after deletion so
+the same ID cannot be assigned to a different workspace.
+Include the ownership claims table in the Hub database backup so a restore
+preserves those bindings. Retain the ownership schema during application
+rollback once a workspace has claimed resources.
+
+The configuration relay includes the owner in each changed row. The initial
+PostgreSQL snapshot and subsequent Kafka revisions carry the same ownership.
+The estimator checks the provider and trackable against that snapshot and
+stores the owner with the estimate and its checkpoint. The geofence worker
+uses the corresponding workspace's zone transforms and fence catalog, and
+checks the owner again when a membership timer fires. A mismatched provider,
+trackable, or checkpoint cannot advance an owned estimate.
+
+The Kafka collision processor uses separate spatial indexes, pair keys and
+checkpoints for each workspace. The estimate's workspace must agree with the
+provider and trackable owners, and local coordinates use that workspace's
+zone transforms. Samples from unowned data still use the legacy key space.
+
+Keep the dedicated deployment profile until the REST, live delivery, and
+partner-ingress isolation checks pass. For existing data adopted into a
+workspace, use fresh stream and checkpoint state at cutover so retained
+observations from the earlier unowned configuration cannot acquire authority
+under the new owner.
+
+## Kafka processing and delivery
+
+The gateway validates REST, MQTT and WebSocket observations and writes them to
+a Kafka topic keyed by origin Hub, provider and source. One transaction commits
+the whole request. REST returns 204 after commit. WebSocket can return an
+`accepted` message when the publisher supplies a request ID. MQTT PUBACK
+confirms broker receipt. The
+[Protobuf envelope](../specifications/events/observation.v1.proto) carries the
+original payload, resolved location, transport, receive time and source
+timestamp when supplied. Its content-derived ID is the same for exact retries
+and indistinguishable repeated samples.
+
+The Ingress Location Processor (`ingress-location-processor`) writes one
+input per associated trackable to an asset input topic. Inputs from multiple
+providers share a partition keyed by origin Hub and trackable ID. The worker
+commits its consumed offsets and outputs in the same Kafka transaction.
+Unassociated observations remain available in the observation log.
+
+When the gateway restores recent committed observations, it rebuilds candidates
+for each associated trackable. The provider location view keeps the latest
+observation per source. Trackable reads and forced reprocessing use the retained
+candidates for that trackable, even when another trackable shares the source.
+
+The Location Kalman Filter Processor (`location-kalman-filter-processor`)
+consumes asset inputs and emits estimates on the same partition number. It
+uses receipt time when the source provides no timestamp and applies a
+constant-velocity filter with position and velocity covariance. It filters
+geographic motion in Earth-centered metric coordinates and local motion in
+the source frame. Frame changes or gaps over 60 seconds reset the filter.
+Estimates carry an asset sequence, source event ID and uncertainty. A
+continuing estimate also carries the previous position and horizontal velocity.
+Revision-aware estimates in a non-geographic frame include a WGS84 position
+when the active configuration can transform the filtered estimate.
+
+The processor commits estimates, state checkpoints and input offsets in one
+Kafka transaction. Before processing an assigned partition, it restores the
+compacted state and verifies that the checkpoint matches the input topic
+generation and group offset.
+
+When revision-aware selection is enabled, each replica starts with a
+repeatable-read PostgreSQL snapshot and follows committed configuration
+revisions in Kafka. It applies a complete revision by swapping its immutable
+snapshot. A batch uses one snapshot without a PostgreSQL lookup. Candidate
+state moves with the partition on reassignment. Estimates include the revision
+and selected sample. A rule change can choose an older sample from another
+source and reset the filter while the sequence advances. The next asset input
+triggers selection under the current revision. Stationary-asset reevaluation,
+post-ingress association changes, bounded event-time reordering and exact
+replay of revision assignments still require additional processing.
+
+### Decision processors
+
+The Geofence Processor joins its own consumer group on the enriched-location
+topic. Each worker indexes the current fence geometry and checks each estimate
+against nearby fences and the trackable's active memberships. A trackable and
+all its fence memberships stay with the estimate partition. A wide fence can
+be evaluated independently by every worker with trackables in its coverage.
+An update that leaves a fence's coverage can still drive its exit timer.
+The worker waits for a complete configuration snapshot at least as recent as
+the triggering estimate's revision. If its watcher cannot catch up within
+the batch deadline, the worker leaves that batch's Kafka offsets uncommitted.
+
+The optional Collision Processor consumes enriched locations for an independent
+tracking area. It keeps an incremental spatial index and evaluates candidate
+pairs in the same process. Only configured providers contribute samples.
+An estimate that moves a trackable out of the configured provider set ends its
+active contacts. Sample expiry also ends contacts. One replica owns all input
+partitions for a tracking area, so overlapping contacts share one owner.
+Choose separate site deployments for independently scalable collision workloads.
+
+Both processors transactionally commit their checkpoints, transitions and
+input offsets. Deadline records go back to the enriched-location topic with
+a processor-specific Kafka header. Other consumers ignore them. This orders
+geofence deadlines with other updates for that trackable's partition.
+Collision deadlines use partition zero. The Collision Processor uses sample
+versions to reject obsolete timers and handles estimates in the order Kafka
+delivers them across the site partitions.
+
+The configuration relay publishes changes to zones, fences, trackables and
+location providers from a PostgreSQL outbox. It emits one revision per
+committed transaction, including SQL inserts, updates and deletes. All
+parts of a revision share a Kafka key and commit together in Kafka. If the
+relay stops after that commit and before the database acknowledgement,
+it may publish the same revision again. The Hub ID, revision number and
+bundle digest identify those deliveries. The revision-aware estimator rejects
+gaps and conflicting duplicates.
+
+The transactional router, estimator, geofence and collision processors also
+consume Kafka transaction markers. They advance the input offset through each
+observed marker and commit any checkpoint frontier with that offset. Markers
+never enter the domain decoder or change estimates, memberships, contacts or
+deadlines. This keeps a caught-up worker restartable after Kafka removes the
+last transaction from an idle partition. An input offset that expires before
+the processor observes it still stops the worker for explicit recovery.
+
+The Compose defaults give each Kafka event log a six-hour retention window
+with independent overrides.
+
+Each processor supervises its Kafka session and any PostgreSQL configuration
+watch as one unit. On a recoverable failure it closes those clients and opens
+a new session. The replacement uses the same group, transaction identity, and
+checkpoint topics. Liveness stays available during this recovery. Readiness
+tracks whether the worker has started a session after its dependency checks.
+
+### Gateway delivery
+
+Each gateway reads every partition of its configured delivery topics for its
+own subscribers. It reconstructs recent provider locations and trackable
+motions after restart. Fence membership reads at the gateway are updated by
+live transitions and may be incomplete after a restart. MQTT and WebSocket
+subscriptions provide live delivery. Kafka retention is available to internal
+consumers and replay tools.
+
+The gateway serves `/healthz` while it waits for startup dependencies.
+`/readyz` reflects whether the gateway can serve requests. During detected
+Kafka interruptions, new requests receive HTTP 503 and existing subscribers
+wait for delivery to resume. The gateway reconnects at the next unapplied
+offset of each partition while preserving its in-memory state. Replaced
+topics, changed partitions or offsets outside retention block delivery and
+require operator action. The receiver logs the topic or offset that needs
+attention.
+
+The gateway uses separate position and discrete-event queues for WebSocket
+delivery. Position frames coalesce under load. A connection can drop discrete
+messages when its entire queue fills. MQTT publishes with ordered worker
+queues keyed by provider/source or trackable, with a separate worker for
+discrete events when multiple workers are configured.
+
+## Observability
+
+The Hub exports OpenTelemetry signals through OTLP. The local monitoring
+stack uses the OpenTelemetry Collector, Prometheus, Alertmanager and Perses.
+Track accepted observations, worker service and commit time, replay restore,
+gateway lag and subscriber drops in the
+[monitoring guide](../deploy/observability/README.md). Use committed Kafka
+records for exact reconciliation.
+
+The gateway exposes authenticated `/debug/runtime/drops` diagnostics and,
+with `PPROF_ENABLED=true`, `/debug/pprof/*`. Asset, provider, zone and fence
+IDs appear in traces and structured logs so metric labels stay bounded.
 
 ## RPC Control Plane
 1. A client calls `GET /v2/rpc/available` or `PUT /v2/rpc` over HTTP.
@@ -89,33 +267,18 @@ Trust boundaries:
 - MQTT is restricted to the hub and trusted device/adaptor components
 - the hub is the policy, audit, and handler-selection boundary for control-plane actions
 
-## Proximity Resolution Path
-1. A REST, WebSocket, or MQTT `Proximity` update enters the shared hub service.
-2. The hub resolves the referenced zone by `zone.id` or `zone.foreign_id`.
-3. Only proximity-oriented zones are accepted for this path (`rfid` and `ibeacon`).
-4. The hub loads transient per-provider proximity state from the in-memory processing state.
-5. The resolver applies hub defaults plus any `Zone.properties.proximity_resolution` overrides.
-6. Hysteresis rules decide whether to stay in the current zone or switch to the new candidate zone.
-7. The hub emits a derived local `Location` using the resolved zone position and then continues through the normal location pipeline.
+## Proximity resolution
 
-Resolver notes:
-- durable configuration lives in Postgres as part of the zone resource
-- transient proximity membership state lives in the in-memory processing state
-- derived location metadata includes hub extension fields such as `resolution_method`, `resolved_zone_id`, and `sticky`
+REST, WebSocket and MQTT proximity submissions resolve their source to an
+RFID or iBeacon zone by ID or foreign ID. The gateway checks the zone's
+position and configured minimum confidence. It creates a WGS84 location
+with the zone's position and floor, then stores the original proximity and
+resolved location in one observation record. The gateway and trackable
+processors use that committed observation for delivery and estimation.
 
-Resolver scope:
-- the resolver emits the configured zone position as the derived point
-- proximity resolution supports static proximity zones
-- resolution policy is driven by hub defaults and zone-specific overrides
+## WebSocket protocol
 
-## Contract-first flow
-1. Update OpenAPI spec.
-2. Regenerate generated server/types.
-3. Implement handler behavior.
-4. Validate with tests and check pipeline.
-
-## WebSocket Notes
-- `GET /v2/ws/socket` is implemented outside the REST OpenAPI contract because it is a protocol companion surface rather than a generated REST endpoint.
-- When auth is enabled, WebSocket messages authenticate with `params.token` and apply dedicated topic publish/subscribe authorization.
-- `collision_events` is a known topic but remains configuration-gated by `COLLISIONS_ENABLED`.
-- `metadata_changes` is a subscribe-only topic that carries lightweight metadata replication notifications shaped as `{id,type,operation,timestamp}`.
+The [WebSocket companion specification](../specifications/omlox/websocket.md)
+covers the endpoint, topic payloads and subscriptions. With auth enabled,
+messages authenticate through `params.token` and use topic-specific permissions.
+Collision subscriptions require a configured gateway collision topic.
